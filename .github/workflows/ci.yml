@@ -35,5 +35,8 @@ jobs:
       - name: Check against the live Stability OpenAPI spec
         run: npm run check:spec
 
+      - name: Check Comfy still serves every wrapped route (no key; 401 = served, 404 = gone)
+        run: npm run check:routes
+
       - name: Run tests
         run: npm test

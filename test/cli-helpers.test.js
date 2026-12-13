@@ -23,10 +23,12 @@ import {
   displayInput,
   recordSafeParams,
   saveImageResult,
+  build3DParams,
+  saveModelResult,
 } from '../src/cli-helpers.js';
 import { Command } from 'commander';
 import ts from 'typescript';
-import { PNG_BYTES } from './helpers/fetch-mock.js';
+import { PNG_BYTES, GLB_BYTES } from './helpers/fetch-mock.js';
 
 describe('buildGenerateParams', () => {
   const opts = {
@@ -163,6 +165,64 @@ describe('requiredString', () => {
 
   it.each([undefined, ''])('throws naming the flag for %o', (value) => {
     expect(() => requiredString(value, '--image')).toThrow('--image is required');
+  });
+});
+
+describe('build3DParams', () => {
+  const all = {
+    image: 'x.png', textureResolution: 2048, foregroundRatio: 0.5, remesh: 'quad', vertexCount: 5000,
+    targetType: 'face', targetCount: 3000, guidanceScale: 4, seed: 9,
+  };
+
+  it('Stable Fast 3D takes only its own fields', () => {
+    expect(build3DParams('stable-fast-3d', all)).toEqual({
+      texture_resolution: 2048, foreground_ratio: 0.5, remesh: 'quad', vertex_count: 5000,
+    });
+  });
+
+  it('SPAR3D takes only its own fields (no vertex_count)', () => {
+    expect(build3DParams('stable-point-aware-3d', all)).toEqual({
+      texture_resolution: 2048, foreground_ratio: 0.5, remesh: 'quad',
+      target_type: 'face', target_count: 3000, guidance_scale: 4, seed: 9,
+    });
+  });
+
+  it('sends nothing that was not set (server defaults apply), but keeps 0', () => {
+    expect(build3DParams('stable-fast-3d', { image: 'x.png' })).toEqual({});
+    expect(build3DParams('stable-point-aware-3d', { image: 'x.png', seed: 0 })).toEqual({ seed: 0 });
+  });
+});
+
+describe('saveModelResult', () => {
+  let dir;
+
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'sai-save-3d-')); });
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
+  it('writes the .glb and metadata under <dir>/<model>/, named after the input image', async () => {
+    const { modelPath, metadataPath } = await saveModelResult(
+      { model: GLB_BYTES, content_type: 'model/gltf-binary' }, '/photos/Red Chair.png', 'stable-fast-3d', { remesh: 'quad' }, dir
+    );
+
+    expect(modelPath.startsWith(join(dir, 'stable-fast-3d'))).toBe(true);
+    expect(modelPath).toMatch(/_red_chair\.glb$/);
+    expect(readFileSync(modelPath).equals(GLB_BYTES)).toBe(true);
+    expect(metadataPath).toBe(modelPath.replace(/\.glb$/, '_metadata.json'));
+    const meta = JSON.parse(readFileSync(metadataPath, 'utf8'));
+    expect(meta).toMatchObject({
+      model: 'stable-fast-3d',
+      input: '/photos/Red Chair.png',
+      parameters: { remesh: 'quad' },
+      result: { content_type: 'model/gltf-binary', bytes: GLB_BYTES.length, model_path: modelPath },
+    });
+  });
+
+  it('keeps a signed input URL\'s query out of the file name and the metadata', async () => {
+    const signed = 'https://cdn.example/u/chair.png?X-Signature=SECRET-TOKEN';
+    const { modelPath, metadataPath } = await saveModelResult({ model: GLB_BYTES }, signed, 'stable-point-aware-3d', {}, dir);
+    expect(modelPath).not.toContain('SECRET');
+    expect(modelPath).toMatch(/_chair\.glb$/);
+    expect(readFileSync(metadataPath, 'utf8')).not.toContain('SECRET-TOKEN');
   });
 });
 

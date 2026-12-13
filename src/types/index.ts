@@ -10,9 +10,9 @@
  * Options for initializing the StabilityAPI class.
  */
 export interface StabilityApiOptions {
-  /** Stability AI API key. If not provided, reads from environment variable. */
+  /** Comfy API key. If not provided, reads the COMFY_API_KEY environment variable. */
   apiKey?: string;
-  /** API base URL (default: https://api.stability.ai) */
+  /** API base URL (default: https://stability.comfy.org) */
   baseUrl?: string;
   /** Logging level (debug, info, warn, error) */
   logLevel?: string;
@@ -52,6 +52,17 @@ export type ControlEndpointKey =
   | 'structure'
   | 'style'
   | 'style-transfer';
+
+/**
+ * Image-to-3D endpoint keys.
+ */
+export type ThreeDEndpointKey =
+  | 'stable-fast-3d'
+  | 'stable-point-aware-3d';
+
+export type ThreeDEndpoints = {
+  [K in ThreeDEndpointKey]: string;
+};
 
 export type ModelEndpoints = {
   [K in ModelEndpointKey]: string;
@@ -148,6 +159,34 @@ export interface ControlConstraint {
   pixels?: PixelConstraint;
   requiresAspectRatio?: boolean;
 }
+
+/**
+ * Constraints for the image-to-3D models.
+ */
+export interface ThreeDConstraint {
+  /** Texture edge length in pixels (sent as a string). */
+  texture_resolution?: number[];
+  foreground_ratio?: RangeConstraint;
+  remesh?: string[];
+  /** Stable Fast 3D only. */
+  vertex_count?: RangeConstraint;
+  /** Stable Point Aware 3D only. */
+  target_type?: string[];
+  /** Stable Point Aware 3D only. */
+  target_count?: RangeConstraint;
+  /** Stable Point Aware 3D only. */
+  guidance_scale?: RangeConstraint;
+  /** Stable Point Aware 3D only. */
+  seed?: RangeConstraint;
+  pixels?: PixelConstraint;
+}
+
+/**
+ * All 3D constraints mapped by model key.
+ */
+export type ThreeDConstraints = {
+  [key: string]: ThreeDConstraint;
+};
 
 /**
  * All model constraints mapped by model key.
@@ -469,6 +508,47 @@ export interface ControlStyleTransferParams {
   output_format?: string;
 }
 
+// ==================== 3D PARAMETER TYPES ====================
+
+/** Mesh remeshing algorithm for the 3D models. */
+export type RemeshMode = 'none' | 'triangle' | 'quad';
+
+/**
+ * Stable Fast 3D options. The input image is a separate argument. Unset fields
+ * are not sent, so the server default (in brackets) applies.
+ */
+export interface Fast3DParams {
+  /** Texture resolution in pixels: 512, 1024 or 2048 [1024] */
+  texture_resolution?: number;
+  /** How much of the frame the object fills, 0.1-1 [0.85] */
+  foreground_ratio?: number;
+  /** Remeshing algorithm [none] */
+  remesh?: RemeshMode;
+  /** Simplify the mesh to this many vertices, -1 (no limit) to 20000 [-1] */
+  vertex_count?: number;
+}
+
+/**
+ * Stable Point Aware 3D (SPAR3D) options. The input image is a separate
+ * argument. Unset fields are not sent, so the server default applies.
+ */
+export interface PointAware3DParams {
+  /** Texture resolution in pixels: 512, 1024 or 2048 [1024] */
+  texture_resolution?: number;
+  /** Padding around the object, 1-2 [1.3] (a different range from Stable Fast 3D) */
+  foreground_ratio?: number;
+  /** Remeshing algorithm [none] */
+  remesh?: RemeshMode;
+  /** What `target_count` counts: none, vertex or face [none] */
+  target_type?: 'none' | 'vertex' | 'face';
+  /** Target vertex or face count, 100-20000 [1000]; used when target_type is not none */
+  target_count?: number;
+  /** Guidance scale for the point-cloud diffusion, 1-10 [3] */
+  guidance_scale?: number;
+  /** Random seed, 0-4294967294 (0 or unset: random) */
+  seed?: number;
+}
+
 // ==================== RESPONSE TYPES ====================
 
 /**
@@ -480,6 +560,20 @@ export interface ImageResult {
   /** Finish reason */
   finish_reason?: string;
   /** Seed used */
+  seed?: string;
+}
+
+/**
+ * Result from a 3D endpoint: a binary glTF (.glb) asset.
+ */
+export interface ModelResult {
+  /** The .glb bytes (glTF JSON, buffers and textures in one file) */
+  model: Buffer;
+  /** Response content-type (expected `model/gltf-binary`) */
+  content_type?: string;
+  /** Finish reason, when the server sends the header */
+  finish_reason?: string;
+  /** Seed used, when the server sends the header */
   seed?: string;
 }
 

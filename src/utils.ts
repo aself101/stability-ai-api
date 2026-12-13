@@ -57,7 +57,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Pr
 }
 
 /** Extensions `writeToFile`/`readFromFile` treat as binary in auto mode. */
-const BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.glb']);
 
 /** Maximum number of redirects allowed when fetching URLs */
 export const MAX_REDIRECTS = 5;

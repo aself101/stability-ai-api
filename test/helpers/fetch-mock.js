@@ -39,6 +39,26 @@ export function imageResponse(headers = {}, bytes = PNG_BYTES) {
   return new Response(bytes, { status: 200, headers: { 'content-type': 'image/png', ...headers } });
 }
 
+/**
+ * Minimal binary glTF: the 12-byte GLB header (magic "glTF", version 2, total
+ * length) followed by an empty JSON chunk. Enough for magic-byte detection.
+ */
+export const GLB_BYTES = (() => {
+  const json = Buffer.from('{}  ', 'latin1'); // chunk data padded to 4 bytes
+  const out = Buffer.alloc(12 + 8 + json.length);
+  out.write('glTF', 0, 'latin1');
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(out.length, 8);
+  out.writeUInt32LE(json.length, 12);
+  out.write('JSON', 16, 'latin1');
+  json.copy(out, 20);
+  return out;
+})();
+
+export function modelResponse(headers = {}, bytes = GLB_BYTES) {
+  return new Response(bytes, { status: 200, headers: { 'content-type': 'model/gltf-binary', ...headers } });
+}
+
 export function jsonResponse(status, body, headers = {}) {
   return new Response(JSON.stringify(body), {
     status,

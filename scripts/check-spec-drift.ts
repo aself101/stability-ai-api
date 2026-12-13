@@ -19,6 +19,12 @@
  * records why and the finding is INFO, not FAIL. Where the wrapper is stricter
  * than a spec that states nothing, it is INFO.
  *
+ * Since 2.0 the wrapper calls Comfy's Stability-compatible host
+ * (stability.comfy.org), which publishes no spec of its own and states that it
+ * keeps Stability's paths and request bodies. Stability's spec is therefore
+ * still the contract checked here; that Comfy actually serves each path is
+ * checked separately by scripts/check-comfy-routes.ts (docs/DECISIONS.md #24).
+ *
  * Ported from bfl-api/scripts/check-spec-drift.ts (its DECISIONS #6). The
  * differences are Stability's: request bodies are multipart, not JSON; the
  * field registry is keyed by path; and the spec lives at an undocumented URL
@@ -40,9 +46,11 @@ import {
   MODEL_ENDPOINTS,
   EDIT_ENDPOINTS,
   CONTROL_ENDPOINTS,
+  THREED_ENDPOINTS,
   MODEL_CONSTRAINTS,
   EDIT_CONSTRAINTS,
   CONTROL_CONSTRAINTS,
+  THREED_CONSTRAINTS,
 } from '../src/config.js';
 
 /**
@@ -171,7 +179,8 @@ function constraintsFor(path: string): { label: string; c: Constraint | undefine
   return (
     find(MODEL_ENDPOINTS as Record<string, string>, MODEL_CONSTRAINTS, 'MODEL_CONSTRAINTS') ??
     find(EDIT_ENDPOINTS as Record<string, string>, EDIT_CONSTRAINTS, 'EDIT_CONSTRAINTS') ??
-    find(CONTROL_ENDPOINTS as Record<string, string>, CONTROL_CONSTRAINTS, 'CONTROL_CONSTRAINTS') ?? {
+    find(CONTROL_ENDPOINTS as Record<string, string>, CONTROL_CONSTRAINTS, 'CONTROL_CONSTRAINTS') ??
+    find(THREED_ENDPOINTS as Record<string, string>, THREED_CONSTRAINTS, 'THREED_CONSTRAINTS') ?? {
       label: '(no endpoint key)',
       c: undefined,
     }
@@ -361,6 +370,10 @@ function runControl(spec: Json): number {
   const clone2 = JSON.parse(JSON.stringify(spec)) as Json;
   const model2 = deref(clone2, (requestSchema(clone2, '/v2beta/stable-image/generate/sd3').properties as Json).model as Json);
   model2.enum = [...(model2.enum as string[]), 'sd3.5-flash'];
+  // (h) 3D range change, on the model whose range differs from its sibling's
+  (propsOf('/v2beta/3d/stable-point-aware-3d').foreground_ratio as Json).maximum = 3;
+  // (i) 3D enum gains a value
+  (propsOf('/v2beta/3d/stable-fast-3d').remesh as Json).enum = ['none', 'triangle', 'quad', 'voxel'];
 
   const findings = [...check(clone), ...check(clone2)].filter((f) => f.level === 'FAIL');
   const expect = [
@@ -371,6 +384,8 @@ function runControl(spec: Json): number {
     /generate\/sd3 .*"model" enum: ours has \["sd3.5-medium"\] the spec lacks/,
     /upscale\/fast .*endpoint missing or changed/,
     /generate\/sd3 .*KNOWN_DIVERGENCES.*no longer matches/,
+    /stable-point-aware-3d .*"foreground_ratio" maximum: spec 3, ours 2/,
+    /stable-fast-3d .*"remesh" enum: spec has \["voxel"\] that ours lacks/,
   ];
   let ok = true;
   for (const re of expect) {

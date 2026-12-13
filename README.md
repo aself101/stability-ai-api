@@ -1,13 +1,23 @@
-# Stability AI API — Image Generation, Upscaling, Editing & Control
+# Stability AI API — Image Generation, Upscaling, Editing, Control & 3D
 
 [![npm version](https://img.shields.io/npm/v/stability-ai-api.svg)](https://www.npmjs.com/package/stability-ai-api)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/stability-ai-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-576%20passing-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-614%20passing-brightgreen)](test/)
 [![Coverage](https://img.shields.io/badge/coverage-94.3%25-brightgreen)](test/)
 
-A TypeScript/Node.js wrapper for the [Stability AI API](https://platform.stability.ai/docs/api-reference) that provides easy access to Stable Diffusion 3.5, image upscaling, editing, and control models. Generate stunning AI images, upscale, edit, and control them with professional quality through a simple command-line interface.
+A TypeScript/Node.js wrapper for Stability AI's image and 3D models — Stable Diffusion 3.5, Stable Image Ultra and Core, upscaling, editing, control, Stable Fast 3D and Stable Point Aware 3D — with a command-line interface.
+
+> **2.0: the API is now served by Comfy.** Stability AI handed its image and 3D API to
+> Comfy. The wrapper calls Comfy's Stability-compatible endpoint,
+> `https://stability.comfy.org`, which keeps Stability's paths and request bodies, and
+> authenticates with a **Comfy API key** (`COMFY_API_KEY`). A Stability key does not work
+> there, and `api.stability.ai` now answers these routes with `410 endpoint_sunset`, so
+> 1.x no longer generates anything. To migrate: create a key at
+> [platform.comfy.org](https://platform.comfy.org/profile/api-keys), add credits to the same
+> workspace, and set `COMFY_API_KEY`. See [Comfy's migration guide](https://docs.comfy.org/development/comfy-router/stability-migration)
+> and the [CHANGELOG](CHANGELOG.md).
 
 This service follows the data-collection architecture pattern with organized data storage, automatic polling for async operations, retry logic, comprehensive logging, and CLI orchestration.
 
@@ -20,14 +30,17 @@ Requires **Node.js 22 or later** (native `fetch`, `FormData` and `Blob`).
 # Install globally
 npm install -g stability-ai-api
 
-# Set your API key
-export STABILITY_API_KEY="your-api-key"
+# Set your Comfy API key (https://platform.comfy.org/profile/api-keys)
+export COMFY_API_KEY="your-api-key"
 
 # Generate an image
 sai generate ultra --prompt "a serene mountain landscape"
 
 # Upscale an image
 sai upscale fast --image ./photo.jpg
+
+# Turn an image into a 3D model (.glb)
+sai 3d fast --image ./chair.png
 ```
 
 ### Demo
@@ -59,6 +72,7 @@ Full TypeScript support with exported types for all parameters and responses.
 - [Models](#models)
 - [Edit Operations](#edit-operations)
 - [Control Operations](#control-operations)
+- [3D Models](#3d-models)
 - [Authentication Setup](#authentication-setup)
 - [Installation](#installation)
 - [TypeScript Support](#typescript-support)
@@ -72,9 +86,9 @@ Full TypeScript support with exported types for all parameters and responses.
 
 ## Overview
 
-The Stability AI API provides access to state-of-the-art image generation and upscaling models. This Node.js service implements:
+Stability AI's models are served by Comfy's Stability-compatible endpoint (`https://stability.comfy.org`) since 2.0. This Node.js service implements:
 
-- **17 Endpoints** - 3 Generate + 3 Upscale + 7 Edit + 4 Control operations
+- **19 Endpoints** - 3 Generate + 3 Upscale + 7 Edit + 4 Control + 2 image-to-3D operations
 - **Production Security** - API key redaction, error sanitization, HTTPS enforcement, SSRF checks on image URLs (every DNS answer and every redirect hop; one known gap — see SSRF Protection)
 - **DoS Prevention** - Request timeouts (180 s time-to-first-byte for API calls, 60 s idle for downloads), file size limits (50MB), redirect limits
 - **Parameter Validation** - Pre-flight validation catches invalid parameters before API calls
@@ -86,7 +100,7 @@ The Stability AI API provides access to state-of-the-art image generation and up
 - **Organized Storage** - Structured directories with timestamped files and metadata
 - **CLI Orchestration** - Command-line tool with subcommands for generation and upscaling
 - **Full TypeScript Support** - Complete type definitions for all API methods, parameters, and responses
-- **Comprehensive Testing** - 576 tests, 94.3% line coverage (api.ts 97.3%, cli-helpers.ts 100%, config.ts 93.8%, http.ts 89.7%, utils.ts 92.3%; measured at 1.0.1, 2026-09-22), no network access beyond local test servers; a spec-drift check against the live API runs in CI
+- **Comprehensive Testing** - 614 tests (line coverage 94.3% when measured at 1.0.1, 2026-09-22; not re-measured for 2.0), no network access beyond local test servers; CI also runs a spec-drift check against Stability's published spec and a route check that Comfy still serves every wrapped path
 
 ### Endpoint Summary
 
@@ -113,6 +127,9 @@ The Stability AI API provides access to state-of-the-art image generation and up
 | Control: Structure | `sai control structure` | `controlStructure(image, prompt, options)` | Sync | Preserve structure while transforming |
 | Control: Style | `sai control style` | `controlStyle(image, prompt, options)` | Sync | Match reference image style |
 | Control: Style Transfer | `sai control style-transfer` | `controlStyleTransfer(initImage, styleImage, options)` | Sync | Transfer style between images |
+| **3D** |
+| Stable Fast 3D | `sai 3d fast` | `generateFast3D(image, options)` | Sync | Image to textured mesh (.glb) in seconds |
+| Stable Point Aware 3D | `sai 3d point-aware` | `generatePointAware3D(image, options)` | Sync | SPAR3D: better unseen-side detail, mesh-size targets |
 
 **Note:** All API methods use `snake_case` parameters to match the Stability AI HTTP API (e.g., `aspect_ratio`, `output_format`, `style_preset`).
 
@@ -320,6 +337,9 @@ Replace background with AI-generated imagery and adjust lighting (asynchronous).
 Available presets: enhance, anime, photographic, digital-art, comic-book, fantasy-art, line-art, analog-film, neon-punk, isometric, low-poly, origami, modeling-compound, cinematic, 3d-model, pixel-art, tile-texture
 
 ### Edit Credits
+Stability's former per-call prices, kept for comparison. Comfy bills its own credits; see
+[Comfy's pricing](https://router.comfy.org/pricing/).
+
 - Erase: 5 credits
 - Inpaint: 5 credits
 - Outpaint: 4 credits
@@ -391,32 +411,97 @@ Transfer the artistic style from one image to another image.
 - `output_format` - Output format (jpeg, png, webp)
 
 ### Control Credits
+Stability's former per-call prices; Comfy bills its own ([pricing](https://router.comfy.org/pricing/)).
+
 - Sketch: 5 credits
 - Structure: 5 credits
 - Style: 5 credits
 - Style Transfer: 8 credits
 
+## 3D Models
+
+Two image-to-3D models. Each takes one image (jpeg, png or webp; 4,096 to 4,194,304
+pixels, every side at least 64) and returns a binary glTF (`.glb`): mesh, textures and
+materials in one file, which opens in Blender, three.js, `<model-viewer>` and most
+engines. Both are synchronous. The result's bytes are in `result.model`. The CLI saves
+them under `<output-dir>/<model>/` with a metadata JSON beside them.
+
+Every option is optional; an unset one is not sent, so the server default (in brackets)
+applies.
+
+### Stable Fast 3D
+
+A textured mesh in seconds.
+
+```bash
+sai 3d fast --image ./chair.png
+sai 3d fast --image ./chair.png --texture-resolution 2048 --remesh quad --vertex-count 8000
+```
+
+```typescript
+import { writeFile } from 'fs/promises';
+const result = await api.generateFast3D('./chair.png', { texture_resolution: 2048, remesh: 'quad' });
+await writeFile('chair.glb', result.model);
+```
+
+- `texture_resolution` - 512, 1024 or 2048 [1024]
+- `foreground_ratio` - How much of the frame the object fills, 0.1-1 [0.85]
+- `remesh` - none, triangle or quad [none]
+- `vertex_count` - Simplify the mesh to this many vertices, -1 (no limit) to 20000 [-1]
+
+### Stable Point Aware 3D (SPAR3D)
+
+Adds a point-cloud diffusion stage, which predicts the parts of the object the image
+does not show (its back) better than Stable Fast 3D, and can size the mesh by vertex or
+face count.
+
+```bash
+sai 3d point-aware --image ./statue.png --target-type face --target-count 5000 --seed 7
+```
+
+```typescript
+const result = await api.generatePointAware3D('./statue.png', { target_type: 'face', target_count: 5000 });
+```
+
+- `texture_resolution` - 512, 1024 or 2048 [1024]
+- `foreground_ratio` - Padding around the object, 1-2 [1.3] (**not** Stable Fast 3D's range)
+- `remesh` - none, triangle or quad [none]
+- `target_type` - What `target_count` counts: none, vertex or face [none]
+- `target_count` - Target vertex or face count, 100-20000 [1000]
+- `guidance_scale` - Point-cloud guidance, 1-10 [3]
+- `seed` - 0 to 4,294,967,294 (0 or unset: random)
+
+`validate3DParams(model, params)` from `stability-ai-api/config` checks these before a
+request; the CLI runs it on every call. See [Comfy's pricing](https://router.comfy.org/pricing/)
+for what each costs.
+
 ## Authentication Setup
 
 ### 1. Get Your API Key
 
-1. Visit [https://platform.stability.ai/account/keys](https://platform.stability.ai/account/keys)
-2. Create an account or sign in (if not already signed in)
-3. Generate your API key
-4. Copy your API key
+The key is a **Comfy** API key. A Stability AI key (`sk-…`) does not authenticate on Comfy.
+
+1. Sign in at [platform.comfy.org](https://platform.comfy.org/profile/api-keys) and open **API Keys**
+2. Click **+ New**, name the key, and click **Generate** (it is shown once; copy it)
+3. Add credits to the **same workspace** under Settings → Billing (minimum $5). Credits
+   are per workspace, and a key in an empty workspace gets `402`.
 
 ### 2. Configure Your API Key
 
 The **CLI** finds your API key in any of these places (listed in priority order). The
-**library** reads only the `STABILITY_API_KEY` environment variable or a key you pass in —
+**library** reads only the `COMFY_API_KEY` environment variable or a key you pass in —
 it never reads `.env` files on its own; call `loadEnvFiles()` from
 `stability-ai-api/config` if you want the CLI's behaviour:
 
 ```typescript
 import { loadEnvFiles } from 'stability-ai-api/config';
 loadEnvFiles();                       // ./.env, then ~/.stability/.env (existing env wins)
-const api = new StabilityAPI();       // now sees STABILITY_API_KEY from those files
+const api = new StabilityAPI();       // now sees COMFY_API_KEY from those files
 ```
+
+`STABILITY_API_KEY` is **never** read, even as a fallback. It holds a Stability
+credential, and sending it to Comfy would disclose it to a third party without
+authenticating anything. If it is the only key set, the "key not found" error says so.
 
 #### Option 1: CLI Flag (Highest Priority)
 ```bash
@@ -425,20 +510,20 @@ sai generate ultra --api-key "your-api-key" --prompt "test"
 
 #### Option 2: Environment Variable
 ```bash
-export STABILITY_API_KEY="your-api-key"
+export COMFY_API_KEY="your-api-key"
 sai generate ultra --prompt "test"
 ```
 
 #### Option 3: Local .env File
 ```bash
-echo "STABILITY_API_KEY=your-api-key" > .env
+echo "COMFY_API_KEY=your-api-key" > .env
 sai generate ultra --prompt "test"
 ```
 
 #### Option 4: Global Configuration
 ```bash
 mkdir -p ~/.stability
-echo "STABILITY_API_KEY=your-api-key" > ~/.stability/.env
+echo "COMFY_API_KEY=your-api-key" > ~/.stability/.env
 sai generate ultra --prompt "test"
 ```
 
@@ -467,7 +552,7 @@ npm install
 # Run the unit tests
 npm test
 
-# Everything CI runs: build, spec-drift control, drift check against the live API spec, tests
+# Everything CI runs: build, spec-drift control, drift check against the live API spec, Comfy route check, tests
 npm run verify
 ```
 
@@ -488,6 +573,7 @@ import {
   StabilityTaskTimeoutError, // waitForResult ran out of time: taskId (resume it)
   isTransientError,         // the retry classifier waitForResult uses
   isImageResult,            // type guard: { image: Buffer, ... }
+  isModelResult,            // type guard: { model: Buffer, ... } (3D)
   isTaskResult,             // type guard: { id: string }
 } from 'stability-ai-api';
 
@@ -500,8 +586,10 @@ import type {
   SearchAndRecolorParams, RemoveBackgroundParams, ReplaceBackgroundParams,
   // Control parameters
   ControlSketchParams, ControlStructureParams, ControlStyleParams, ControlStyleTransferParams,
+  // 3D parameters
+  Fast3DParams, PointAware3DParams,
   // Results and options
-  ImageResult, TaskResult, CreditsResult, WaitResultOptions, ValidationResult,
+  ImageResult, ModelResult, TaskResult, CreditsResult, WaitResultOptions, ValidationResult,
 } from 'stability-ai-api';
 ```
 
@@ -527,15 +615,15 @@ Two more entry points expose the tables and helpers the client and CLI are built
 
 | Export | What it is |
 |---|---|
-| `ENDPOINT_FIELDS` | Every text and file field each of the 17 endpoints accepts, keyed by path. The single source of what the client sends; checked against the live spec by `npm run check:spec` |
-| `MODEL_ENDPOINTS`, `EDIT_ENDPOINTS`, `CONTROL_ENDPOINTS` | Endpoint paths by name |
-| `MODEL_CONSTRAINTS`, `EDIT_CONSTRAINTS`, `CONTROL_CONSTRAINTS` | Ranges and enums per operation (`getModelConstraints` / `getEditConstraints` / `getControlConstraints` look one up) |
+| `ENDPOINT_FIELDS` | Every text and file field each of the 19 endpoints accepts, keyed by path. The single source of what the client sends; checked against the live spec by `npm run check:spec` |
+| `MODEL_ENDPOINTS`, `EDIT_ENDPOINTS`, `CONTROL_ENDPOINTS`, `THREED_ENDPOINTS` | Endpoint paths by name |
+| `MODEL_CONSTRAINTS`, `EDIT_CONSTRAINTS`, `CONTROL_CONSTRAINTS`, `THREED_CONSTRAINTS` | Ranges and enums per operation (`getModelConstraints` / `getEditConstraints` / `getControlConstraints` / `get3DConstraints` look one up) |
 | `ASPECT_RATIOS`, `OUTPUT_FORMATS`, `STYLE_PRESETS` | Accepted enum values |
-| `validateModelParams`, `validateEditParams`, `validateControlParams` | Validate a parameter object before sending; return `{ valid, errors }` |
+| `validateModelParams`, `validateEditParams`, `validateControlParams`, `validate3DParams` | Validate a parameter object before sending; return `{ valid, errors }` |
 | `imageToImageErrors` | The Ultra/SD 3.5 image + strength + aspect-ratio rules |
-| `getStabilityApiKey`, `validateApiKeyFormat` | Key lookup (flag → `STABILITY_API_KEY`) and a format check |
+| `getStabilityApiKey`, `validateApiKeyFormat`, `missingKeyMessage` | Key lookup (flag → `COMFY_API_KEY`; the 1.x name is kept), a format check, and the "key not found" text |
 | `loadEnvFiles` | Load `./.env` then `~/.stability/.env` into `process.env` (what the CLI does at startup; the library never does it on its own) |
-| `BASE_URL`, `DEFAULT_POLL_INTERVAL`, `DEFAULT_TIMEOUT`, `MAX_RETRIES`, `getOutputDir`, `getPollInterval`, `getTimeout` | Defaults |
+| `BASE_URL` (`https://stability.comfy.org`), `API_KEY_ENV`, `API_KEY_URL`, `DEFAULT_POLL_INTERVAL`, `DEFAULT_TIMEOUT`, `MAX_RETRIES`, `getOutputDir`, `getPollInterval`, `getTimeout` | Defaults |
 
 ```typescript
 import { validateModelParams, STYLE_PRESETS } from 'stability-ai-api/config';
@@ -587,7 +675,7 @@ import { StabilityAPI } from 'stability-ai-api';
 // If running from source
 import { StabilityAPI } from './src/api.js';
 
-// No arguments: uses the STABILITY_API_KEY environment variable
+// No arguments: uses the COMFY_API_KEY environment variable
 const api = new StabilityAPI();
 
 // Or pass the key, positionally or as an options object
@@ -762,10 +850,11 @@ const result = await api.controlStyleTransfer('./photo.png', './artwork.jpg', {
 
 #### Check Account Credits
 
-```javascript
-const balance = await api.getBalance();
-console.log('Credits remaining:', balance.credits);
-```
+`getBalance()` is deprecated. On Comfy it **always returns `{ credits: 0 }`**: Comfy answers
+`/v1/user/balance` with fixed JSON so that SDKs which call it at startup keep working, and
+the response does not reflect the workspace's credits. Check those at
+[platform.comfy.org](https://platform.comfy.org) (Settings → Billing). The method is kept
+for 1.x compatibility.
 
 #### Get Result for Async Operations
 
@@ -1080,9 +1169,18 @@ Progress goes to stdout; warnings and errors go to **stderr**. `--log-level` tak
 sai credits
 ```
 
-Prints the account balance from `GET /v1/user/balance` (programmatically: `api.getBalance()`).
-In the 1.0 live battery this endpoint briefly returned a stale figure, so use the account
-dashboard for billing reconciliation (docs/LIVE-BATTERY-2026-09-22.md, finding 3).
+Says where to look: Comfy does not report credits through this API. Its
+`/v1/user/balance` always answers 0, so the command no longer queries it. Check the
+workspace balance at [platform.comfy.org](https://platform.comfy.org) (Settings → Billing).
+
+### 3D Commands
+
+```bash
+sai 3d fast --image ./chair.png [--texture-resolution 512|1024|2048] [--foreground-ratio 0.1-1] [--remesh none|triangle|quad] [--vertex-count -1..20000]
+sai 3d point-aware --image ./statue.png [--texture-resolution …] [--foreground-ratio 1-2] [--remesh …] [--target-type none|vertex|face] [--target-count 100-20000] [--guidance-scale 1-10] [--seed N]
+```
+
+Saves `<output-dir>/<model>/<timestamp>_<input-name>.glb` and a `_metadata.json` beside it.
 
 ### Batch Processing
 
@@ -1352,6 +1450,10 @@ npm run check:spec            # live
 npm run check:spec:snapshot   # offline, against docs/openapi-snapshot-2026-09-22.json
 npm run check:spec:control    # prove the check can fail
 
+# Check that Comfy still serves every wrapped path (no key sent: 401 = served, 404 = gone;
+# two decoy paths must 404, so a blanket 401 fails the run)
+npm run check:routes
+
 # Watch mode for development
 npm run test:watch
 
@@ -1378,8 +1480,9 @@ npm run test:coverage
 
 **Authentication Failed:**
 ```bash
-# Verify your API key is set
-echo $STABILITY_API_KEY
+# Verify a Comfy key is set (a Stability sk-… key gets 401 on Comfy)
+[ -n "$COMFY_API_KEY" ] && echo "COMFY_API_KEY is set"
+
 
 # Or use CLI flag
 sai generate ultra --api-key "your-key" --prompt "test"
@@ -1395,7 +1498,7 @@ sai generate ultra --api-key "your-key" --prompt "test"
 **Rate Limit Exceeded (429):**
 - Generation, edit, control and upscale **submissions are not retried** (each is a paid call); wait and run again
 - Only polling of async tasks retries a 429 automatically (see Retry Behavior)
-- Check your API usage limits on the Stability AI dashboard
+- Check your usage on the Comfy dashboard (platform.comfy.org)
 
 **Timed out ("Request timed out after 180000ms without data"):**
 - The request was abandoned client-side after 180 s with no response. The server may

@@ -19,7 +19,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { StabilityAPI } from '../src/api.js';
 import { ENDPOINT_FIELDS, BASE_URL } from '../src/config.js';
-import { stubFetch, imageResponse, formFields, PNG_BYTES } from './helpers/fetch-mock.js';
+import { stubFetch, imageResponse, modelResponse, formFields, PNG_BYTES } from './helpers/fetch-mock.js';
 
 let dir;
 let png;
@@ -87,6 +87,8 @@ const CALLS = {
   '/v2beta/stable-image/control/structure': (api, v, f) => api.controlStructure(f.image, v.prompt, v),
   '/v2beta/stable-image/control/style': (api, v, f) => api.controlStyle(f.image, v.prompt, v),
   '/v2beta/stable-image/control/style-transfer': (api, v, f) => api.controlStyleTransfer(f.init_image, f.style_image, v),
+  '/v2beta/3d/stable-fast-3d': (api, v, f) => api.generateFast3D(f.image, v),
+  '/v2beta/3d/stable-point-aware-3d': (api, v, f) => api.generatePointAware3D(f.image, v),
 };
 
 describe('every declared field reaches the wire', () => {
@@ -95,7 +97,8 @@ describe('every declared field reaches the wire', () => {
   });
 
   it.each(Object.keys(ENDPOINT_FIELDS))('%s', async (path) => {
-    const calls = stubFetch(() => imageResponse());
+    // The 3D endpoints answer with a .glb; anything else there is a response error.
+    const calls = stubFetch((url) => (url.includes('/v2beta/3d/') ? modelResponse() : imageResponse()));
     const api = new StabilityAPI('sk-test-key-1234567890', BASE_URL, 'error');
     const v = valuesFor(path);
     const f = filesFor(path);
@@ -129,8 +132,10 @@ describe('unset fields are not sent (server defaults apply)', () => {
     ['generateSD3', (api) => api.generateSD3({ prompt: 'p' }), { prompt: 'p' }],
     ['upscaleCreative', (api) => api.upscaleCreative(png, { prompt: 'p' }), { prompt: 'p', image: expect.any(Object) }],
     ['removeBackground', (api) => api.removeBackground(png), { image: expect.any(Object) }],
+    ['generateFast3D', (api) => api.generateFast3D(png), { image: expect.any(Object) }],
+    ['generatePointAware3D', (api) => api.generatePointAware3D(png), { image: expect.any(Object) }],
   ])('%s', async (_name, call, expected) => {
-    const calls = stubFetch(() => imageResponse());
+    const calls = stubFetch((url) => (url.includes('/v2beta/3d/') ? modelResponse() : imageResponse()));
     const api = new StabilityAPI('sk-test-key-1234567890', BASE_URL, 'error');
 
     await call(api);

@@ -3,18 +3,26 @@
  *
  * Handles authentication and API configuration settings.
  *
+ * Since 2.0 the API is served by Comfy (`https://stability.comfy.org`), which
+ * took over Stability AI's image and 3D API with the same paths and request
+ * bodies; `api.stability.ai` answers those routes with `410 endpoint_sunset`.
+ * The key is a **Comfy** API key — a Stability key does not authenticate there.
+ * See docs/DECISIONS.md #24.
+ *
  * API key can be provided via (in priority order):
  * 1. Command line flag: --api-key (CLI)
- * 2. Environment variable: STABILITY_API_KEY
+ * 2. Environment variable: COMFY_API_KEY
  * 3. Local .env file in current directory (CLI, or after `loadEnvFiles()`)
  * 4. Global config: ~/.stability/.env (CLI, or after `loadEnvFiles()`)
  *
+ * `STABILITY_API_KEY` is never read as a fallback: it holds a Stability
+ * credential, and sending it to Comfy would disclose it to a third party
+ * without authenticating anything.
+ *
  * The library itself never reads files on import (see `loadEnvFiles`).
  *
- * To obtain an API key:
- * 1. Visit https://platform.stability.ai/
- * 2. Create an account or sign in
- * 3. Generate your API key from the dashboard
+ * To obtain an API key: https://platform.comfy.org/profile/api-keys, then add
+ * credits to the same workspace (Settings → Billing).
  */
 
 import dotenv from 'dotenv';
@@ -29,6 +37,8 @@ import type {
   ModelConstraints,
   EditConstraints,
   ControlConstraints,
+  ThreeDEndpoints,
+  ThreeDConstraints,
   ValidationResult,
 } from './types/index.js';
 
@@ -49,8 +59,19 @@ export function loadEnvFiles(): void {
   }
 }
 
-/** Stability AI REST API origin. Override per client with `new StabilityAPI({ baseUrl })` (HTTPS only). */
-export const BASE_URL = 'https://api.stability.ai';
+/**
+ * API origin: Comfy's Stability-compatible endpoint. Override per client with
+ * `new StabilityAPI({ baseUrl })` (HTTPS only). Until 2.0 this was
+ * `https://api.stability.ai`, which now answers the image and 3D routes with
+ * `410 endpoint_sunset` (observed 2026-12-13).
+ */
+export const BASE_URL = 'https://stability.comfy.org';
+
+/** Environment variable the key is read from. */
+export const API_KEY_ENV = 'COMFY_API_KEY';
+
+/** Where a key is created (shown in key errors). */
+export const API_KEY_URL = 'https://platform.comfy.org/profile/api-keys';
 
 /** Seconds between `waitForResult` polls of an async task (Stability recommends 10). */
 export const DEFAULT_POLL_INTERVAL = 10;
@@ -175,6 +196,15 @@ export const ENDPOINT_FIELDS: Readonly<Record<string, EndpointFields>> = {
   '/v2beta/stable-image/control/style-transfer': {
     text: ['prompt', 'negative_prompt', 'seed', 'style_strength', 'composition_fidelity', 'change_strength', 'output_format'],
     files: ['init_image', 'style_image'],
+  },
+  // 3D (2.0): image in, binary glTF (.glb) out.
+  '/v2beta/3d/stable-fast-3d': {
+    text: ['texture_resolution', 'foreground_ratio', 'remesh', 'vertex_count'],
+    files: ['image'],
+  },
+  '/v2beta/3d/stable-point-aware-3d': {
+    text: ['texture_resolution', 'foreground_ratio', 'remesh', 'target_type', 'target_count', 'guidance_scale', 'seed'],
+    files: ['image'],
   },
 };
 
@@ -324,6 +354,38 @@ export const CONTROL_CONSTRAINTS: ControlConstraints = {
   }
 };
 
+/** Paths for the 2 image-to-3D endpoints (both synchronous; the response is a .glb). */
+export const THREED_ENDPOINTS: ThreeDEndpoints = {
+  'stable-fast-3d': '/v2beta/3d/stable-fast-3d',
+  'stable-point-aware-3d': '/v2beta/3d/stable-point-aware-3d'
+};
+
+/**
+ * Value constraints per 3D model, enforced by `validate3DParams`. Checked
+ * against the spec by `npm run check:spec`. The spec types `texture_resolution`
+ * as a string enum; the wrapper takes the number and it is sent as its string.
+ * `foreground_ratio` has a different range on each model.
+ */
+export const THREED_CONSTRAINTS: ThreeDConstraints = {
+  'stable-fast-3d': {
+    texture_resolution: [512, 1024, 2048],
+    foreground_ratio: { min: 0.1, max: 1, default: 0.85 },
+    remesh: ['none', 'triangle', 'quad'],
+    vertex_count: { min: -1, max: 20000, default: -1 }, // -1: no limit
+    pixels: { min: 4096, max: 4194304 }
+  },
+  'stable-point-aware-3d': {
+    texture_resolution: [512, 1024, 2048],
+    foreground_ratio: { min: 1, max: 2, default: 1.3 },
+    remesh: ['none', 'triangle', 'quad'],
+    target_type: ['none', 'vertex', 'face'],
+    target_count: { min: 100, max: 20000, default: 1000 },
+    guidance_scale: { min: 1, max: 10, default: 3 },
+    seed: { min: 0, max: 4294967294 },
+    pixels: { min: 4096, max: 4194304 }
+  }
+};
+
 /**
  * Value constraints per generate/upscale model, enforced by `validateModelParams`.
  * Checked against the live spec by `npm run check:spec`.
@@ -378,38 +440,56 @@ export const MODEL_CONSTRAINTS: ModelConstraints = {
 };
 
 /**
- * Retrieve Stability AI API key from environment variables or CLI flag.
+ * Retrieve the API key (a Comfy key) from the CLI flag or `COMFY_API_KEY`.
+ *
+ * The name is kept from 1.x for compatibility; it no longer reads
+ * `STABILITY_API_KEY`. When that variable is set and `COMFY_API_KEY` is not,
+ * the error says so, because the likely cause is an un-migrated environment.
  *
  * @param cliApiKey - Optional API key passed via CLI flag (highest priority)
- * @returns The Stability AI API key
- * @throws Error if STABILITY_API_KEY is not found in any location
+ * @returns The API key
+ * @throws Error if no key is found
  *
  * @example
  * const apiKey = getStabilityApiKey();
- * const apiKey = getStabilityApiKey('sk-xxxxx'); // From CLI flag
+ * const apiKey = getStabilityApiKey('xxxxx'); // From CLI flag
  */
 export function getStabilityApiKey(cliApiKey: string | null = null): string {
   // Priority order:
   // 1. CLI flag (if provided)
   // 2. Environment variable
-  const apiKey = cliApiKey || process.env.STABILITY_API_KEY;
+  const apiKey = cliApiKey || process.env[API_KEY_ENV];
 
   if (!apiKey) {
-    const errorMessage = [
-      'STABILITY_API_KEY not found. Please provide your API key via one of these methods:',
-      '',
-      '  1. CLI flag:           sai --api-key YOUR_KEY generate ultra --prompt "..."',
-      '  2. Environment var:    export STABILITY_API_KEY=YOUR_KEY',
-      '  3. Local .env file:    Create .env in current directory with STABILITY_API_KEY=YOUR_KEY',
-      '  4. Global config:      Create ~/.stability/.env with STABILITY_API_KEY=YOUR_KEY',
-      '',
-      'Get your API key at https://platform.stability.ai/'
-    ].join('\n');
-
-    throw new Error(errorMessage);
+    throw new Error(missingKeyMessage());
   }
 
   return apiKey;
+}
+
+/**
+ * The message for a missing key, shared by the CLI and the client. Names the
+ * 1.x variable when it is the only one set.
+ */
+export function missingKeyMessage(): string {
+  const lines = [
+    `${API_KEY_ENV} not found. Please provide a Comfy API key via one of these methods:`,
+    '',
+    '  1. CLI flag:           sai --api-key YOUR_KEY generate ultra --prompt "..."',
+    `  2. Environment var:    export ${API_KEY_ENV}=YOUR_KEY`,
+    `  3. Local .env file:    Create .env in current directory with ${API_KEY_ENV}=YOUR_KEY`,
+    `  4. Global config:      Create ~/.stability/.env with ${API_KEY_ENV}=YOUR_KEY`,
+    '',
+    `Get a key at ${API_KEY_URL} and add credits to the same workspace.`,
+  ];
+  if (process.env.STABILITY_API_KEY) {
+    lines.push(
+      '',
+      'STABILITY_API_KEY is set but is not used: Stability AI\'s image and 3D API moved to Comfy',
+      '(stability.comfy.org) and a Stability key does not authenticate there.'
+    );
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -992,6 +1072,63 @@ export function validateControlParams(operation: string, params: ValidationParam
       errors.push(
         `Invalid style_preset "${params.style_preset}" for ${operation}. Valid presets: ${constraints.stylePresets.join(', ')}`
       );
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors
+  };
+}
+
+/**
+ * Get 3D constraints for a specific model.
+ *
+ * @param model - 3D model key (stable-fast-3d, stable-point-aware-3d)
+ * @returns Constraints or null if the model is unknown
+ */
+export function get3DConstraints(model: string): ThreeDConstraints[string] | null {
+  return THREED_CONSTRAINTS[model] || null;
+}
+
+/**
+ * Validate 3D generation parameters against constraints.
+ * Pre-flight validation to catch errors before making API calls and spending credits.
+ *
+ * @param model - 3D model key (stable-fast-3d, stable-point-aware-3d)
+ * @param params - Parameters to validate
+ * @returns Validation result { valid: boolean, errors: string[] }
+ *
+ * @example
+ * const validation = validate3DParams('stable-fast-3d', { texture_resolution: 2048 });
+ */
+export function validate3DParams(model: string, params: Record<string, unknown>): ValidationResult {
+  const errors: string[] = [];
+  const constraints = THREED_CONSTRAINTS[model];
+
+  if (!constraints) {
+    errors.push(`Unknown 3D model: ${model}`);
+    return { valid: false, errors };
+  }
+
+  const ranges = ['foreground_ratio', 'vertex_count', 'target_count', 'guidance_scale', 'seed'] as const;
+  for (const field of ranges) {
+    const range = constraints[field];
+    const value = params[field];
+    if (value === undefined || value === null || !range) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < range.min || value > range.max) {
+      errors.push(`${field} must be between ${range.min} and ${range.max} for ${model}`);
+    }
+  }
+
+  const enums = ['texture_resolution', 'remesh', 'target_type'] as const;
+  for (const field of enums) {
+    const allowed = constraints[field] as readonly (string | number)[] | undefined;
+    const value = params[field];
+    if (value === undefined || value === null || !allowed) continue;
+    // Compared as strings: the API takes texture_resolution as "1024".
+    if (!allowed.map(String).includes(String(value))) {
+      errors.push(`Invalid ${field} "${String(value)}" for ${model}. Valid values: ${allowed.join(', ')}`);
     }
   }
 

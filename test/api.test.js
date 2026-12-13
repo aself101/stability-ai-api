@@ -58,25 +58,44 @@ describe('constructor', () => {
     expect(calls[0].init.headers.authorization).toBe('Bearer sk-options-000000');
   });
 
-  it('falls back to STABILITY_API_KEY with no arguments (0.4.0 failed on first request)', async () => {
-    vi.stubEnv('STABILITY_API_KEY', 'sk-from-env-000000');
+  it('falls back to COMFY_API_KEY with no arguments (0.4.0 failed on first request)', async () => {
+    vi.stubEnv('COMFY_API_KEY', 'comfy-from-env-000000');
     const calls = stubFetch(() => imageResponse());
     await new StabilityAPI().generateCore({ prompt: 'p' });
-    expect(calls[0].init.headers.authorization).toBe('Bearer sk-from-env-000000');
+    expect(calls[0].init.headers.authorization).toBe('Bearer comfy-from-env-000000');
+  });
+
+  // Negative control for 2.0: 1.x sent this key; on Comfy that would disclose a
+  // Stability credential to a third party, and it does not authenticate there.
+  it('never sends STABILITY_API_KEY, and fails before the network', async () => {
+    vi.stubEnv('COMFY_API_KEY', '');
+    vi.stubEnv('STABILITY_API_KEY', 'sk-stability-000000');
+    const calls = stubFetch(() => imageResponse());
+    const error = await new StabilityAPI(null, undefined, 'error').generateCore({ prompt: 'p' }).catch(e => e);
+    expect(error.message).toContain('COMFY_API_KEY');
+    expect(error.message).toContain('STABILITY_API_KEY is set but is not used');
+    expect(calls).toHaveLength(0);
   });
 
   it('an explicit key wins over the environment', async () => {
-    vi.stubEnv('STABILITY_API_KEY', 'sk-from-env-000000');
+    vi.stubEnv('COMFY_API_KEY', 'comfy-from-env-000000');
     const calls = stubFetch(() => imageResponse());
-    await new StabilityAPI({ apiKey: 'sk-explicit-000000' }).generateCore({ prompt: 'p' });
-    expect(calls[0].init.headers.authorization).toBe('Bearer sk-explicit-000000');
+    await new StabilityAPI({ apiKey: 'explicit-000000' }).generateCore({ prompt: 'p' });
+    expect(calls[0].init.headers.authorization).toBe('Bearer explicit-000000');
   });
 
   it('with no key anywhere, the first request throws before touching the network', async () => {
+    vi.stubEnv('COMFY_API_KEY', '');
     vi.stubEnv('STABILITY_API_KEY', '');
     const calls = stubFetch(() => imageResponse());
     await expect(new StabilityAPI(null, undefined, 'error').generateCore({ prompt: 'p' })).rejects.toThrow('API key is required');
     expect(calls).toHaveLength(0);
+  });
+
+  it('defaults to Comfy\'s Stability-compatible host', async () => {
+    const calls = stubFetch(() => imageResponse());
+    await new StabilityAPI({ apiKey: KEY, logLevel: 'error' }).generateCore({ prompt: 'p' });
+    expect(calls[0].url).toBe('https://stability.comfy.org/v2beta/stable-image/generate/core');
   });
 
   it('sends requests to a custom HTTPS base URL', async () => {

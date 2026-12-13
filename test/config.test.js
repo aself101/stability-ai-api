@@ -31,13 +31,19 @@ import {
   validateApiKeyFormat,
   imageToImageErrors,
   MODEL_CONSTRAINTS,
+  THREED_ENDPOINTS,
+  THREED_CONSTRAINTS,
+  validate3DParams,
+  get3DConstraints,
+  API_KEY_ENV,
 } from '../src/config.js';
 
 describe('Configuration Constants', () => {
   describe('Base URL', () => {
     it('should have valid BASE_URL', () => {
       expect(BASE_URL).toBeDefined();
-      expect(BASE_URL).toBe('https://api.stability.ai');
+      // Comfy's Stability-compatible host since 2.0; api.stability.ai answers 410.
+      expect(BASE_URL).toBe('https://stability.comfy.org');
       expect(BASE_URL.startsWith('https://')).toBe(true);
     });
   });
@@ -61,10 +67,11 @@ describe('Configuration Constants', () => {
       ...Object.entries(MODEL_ENDPOINTS).filter(([k]) => k !== 'results').map(([, p]) => p),
       ...Object.values(EDIT_ENDPOINTS),
       ...Object.values(CONTROL_ENDPOINTS),
+      ...Object.values(THREED_ENDPOINTS),
     ];
 
     it('has an entry for every submit endpoint, and nothing else', () => {
-      expect(submitPaths).toHaveLength(17);
+      expect(submitPaths).toHaveLength(19);
       expect(Object.keys(ENDPOINT_FIELDS).sort()).toEqual([...submitPaths].sort());
     });
 
@@ -660,20 +667,18 @@ describe('getEditConstraints', () => {
 });
 
 describe('getStabilityApiKey', () => {
-  const originalEnv = process.env.STABILITY_API_KEY;
-
   beforeEach(() => {
-    // Clear environment before each test
-    delete process.env.STABILITY_API_KEY;
+    // Both cleared: a developer's own COMFY_API_KEY or STABILITY_API_KEY must not leak in.
+    vi.stubEnv('COMFY_API_KEY', undefined);
+    vi.stubEnv('STABILITY_API_KEY', undefined);
   });
 
   afterEach(() => {
-    // Restore original environment
-    if (originalEnv !== undefined) {
-      process.env.STABILITY_API_KEY = originalEnv;
-    } else {
-      delete process.env.STABILITY_API_KEY;
-    }
+    vi.unstubAllEnvs();
+  });
+
+  it('reads COMFY_API_KEY', () => {
+    expect(API_KEY_ENV).toBe('COMFY_API_KEY');
   });
 
   describe('CLI flag priority', () => {
@@ -684,14 +689,8 @@ describe('getStabilityApiKey', () => {
     });
 
     it('should prioritize CLI key over environment variable', () => {
-      process.env.STABILITY_API_KEY = 'env-api-key-12345';
+      vi.stubEnv('COMFY_API_KEY', 'env-api-key-12345');
       const cliKey = 'cli-api-key-overrides';
-      const result = getStabilityApiKey(cliKey);
-      expect(result).toBe(cliKey);
-    });
-
-    it('should use CLI key even when it is different format', () => {
-      const cliKey = 'sk-custom-format-key';
       const result = getStabilityApiKey(cliKey);
       expect(result).toBe(cliKey);
     });
@@ -699,30 +698,38 @@ describe('getStabilityApiKey', () => {
 
   describe('Environment variable fallback', () => {
     it('should return env key when no CLI key provided', () => {
-      const envKey = 'env-stability-api-key-98765';
-      process.env.STABILITY_API_KEY = envKey;
-      const result = getStabilityApiKey();
-      expect(result).toBe(envKey);
+      vi.stubEnv('COMFY_API_KEY', 'env-comfy-api-key-98765');
+      expect(getStabilityApiKey()).toBe('env-comfy-api-key-98765');
     });
 
     it('should return env key when CLI key is null', () => {
-      const envKey = 'fallback-env-key-54321';
-      process.env.STABILITY_API_KEY = envKey;
-      const result = getStabilityApiKey(null);
-      expect(result).toBe(envKey);
+      vi.stubEnv('COMFY_API_KEY', 'fallback-env-key-54321');
+      expect(getStabilityApiKey(null)).toBe('fallback-env-key-54321');
     });
 
     it('should return env key when CLI key is undefined', () => {
-      const envKey = 'undefined-fallback-key-11111';
-      process.env.STABILITY_API_KEY = envKey;
-      const result = getStabilityApiKey(undefined);
-      expect(result).toBe(envKey);
+      vi.stubEnv('COMFY_API_KEY', 'undefined-fallback-key-11111');
+      expect(getStabilityApiKey(undefined)).toBe('undefined-fallback-key-11111');
+    });
+
+    // Negative control for 2.0: 1.x returned this key, which would now be sent
+    // to Comfy — disclosing a Stability credential without authenticating.
+    it('never falls back to STABILITY_API_KEY, and says why', () => {
+      vi.stubEnv('STABILITY_API_KEY', 'sk-stability-key-000000');
+      expect(() => getStabilityApiKey()).toThrow('COMFY_API_KEY not found');
+      expect(() => getStabilityApiKey()).toThrow('STABILITY_API_KEY is set but is not used');
+    });
+
+    it('prefers COMFY_API_KEY when both are set', () => {
+      vi.stubEnv('STABILITY_API_KEY', 'sk-stability-key-000000');
+      vi.stubEnv('COMFY_API_KEY', 'comfy-key-000000');
+      expect(getStabilityApiKey()).toBe('comfy-key-000000');
     });
   });
 
   describe('Error handling', () => {
     it('should throw error when no API key available', () => {
-      expect(() => getStabilityApiKey()).toThrow('STABILITY_API_KEY not found');
+      expect(() => getStabilityApiKey()).toThrow('COMFY_API_KEY not found');
     });
 
     it('should throw error with instructions when key missing', () => {
@@ -730,17 +737,82 @@ describe('getStabilityApiKey', () => {
       expect(() => getStabilityApiKey()).toThrow('Environment var');
       expect(() => getStabilityApiKey()).toThrow('Local .env file');
       expect(() => getStabilityApiKey()).toThrow('Global config');
-      expect(() => getStabilityApiKey()).toThrow('platform.stability.ai');
+      expect(() => getStabilityApiKey()).toThrow('platform.comfy.org');
+    });
+
+    it('does not mention STABILITY_API_KEY when it is not set', () => {
+      expect(() => getStabilityApiKey()).not.toThrow('STABILITY_API_KEY');
     });
 
     it('should throw error when CLI key is empty string', () => {
-      expect(() => getStabilityApiKey('')).toThrow('STABILITY_API_KEY not found');
+      expect(() => getStabilityApiKey('')).toThrow('COMFY_API_KEY not found');
     });
 
     it('should throw error when env key is empty string', () => {
-      process.env.STABILITY_API_KEY = '';
-      expect(() => getStabilityApiKey()).toThrow('STABILITY_API_KEY not found');
+      vi.stubEnv('COMFY_API_KEY', '');
+      expect(() => getStabilityApiKey()).toThrow('COMFY_API_KEY not found');
     });
+  });
+});
+
+// ==================== 3D Tests ====================
+
+describe('3D configuration', () => {
+  it('maps both 3D models to their paths', () => {
+    expect(THREED_ENDPOINTS).toEqual({
+      'stable-fast-3d': '/v2beta/3d/stable-fast-3d',
+      'stable-point-aware-3d': '/v2beta/3d/stable-point-aware-3d',
+    });
+  });
+
+  it('keeps the two foreground_ratio ranges apart (they differ by model)', () => {
+    expect(THREED_CONSTRAINTS['stable-fast-3d'].foreground_ratio).toMatchObject({ min: 0.1, max: 1 });
+    expect(THREED_CONSTRAINTS['stable-point-aware-3d'].foreground_ratio).toMatchObject({ min: 1, max: 2 });
+  });
+
+  it('get3DConstraints returns null for an unknown model', () => {
+    expect(get3DConstraints('stable-zero123')).toBeNull();
+    expect(get3DConstraints('stable-fast-3d')).toBe(THREED_CONSTRAINTS['stable-fast-3d']);
+  });
+});
+
+describe('validate3DParams', () => {
+  it('accepts an empty parameter set (server defaults apply)', () => {
+    expect(validate3DParams('stable-fast-3d', {})).toEqual({ valid: true, errors: [] });
+    expect(validate3DParams('stable-point-aware-3d', {})).toEqual({ valid: true, errors: [] });
+  });
+
+  it('accepts the boundaries', () => {
+    expect(validate3DParams('stable-fast-3d', { foreground_ratio: 0.1, vertex_count: -1, texture_resolution: 2048, remesh: 'quad' }).valid).toBe(true);
+    expect(validate3DParams('stable-fast-3d', { foreground_ratio: 1, vertex_count: 20000 }).valid).toBe(true);
+    expect(validate3DParams('stable-point-aware-3d', {
+      foreground_ratio: 2, target_count: 100, guidance_scale: 10, seed: 4294967294, target_type: 'face', texture_resolution: 512,
+    }).valid).toBe(true);
+  });
+
+  it.each([
+    ['stable-fast-3d', { foreground_ratio: 1.3 }, 'foreground_ratio must be between 0.1 and 1'],
+    ['stable-point-aware-3d', { foreground_ratio: 0.85 }, 'foreground_ratio must be between 1 and 2'],
+    ['stable-fast-3d', { vertex_count: -2 }, 'vertex_count must be between -1 and 20000'],
+    ['stable-point-aware-3d', { target_count: 99 }, 'target_count must be between 100 and 20000'],
+    ['stable-point-aware-3d', { guidance_scale: 11 }, 'guidance_scale must be between 1 and 10'],
+    ['stable-point-aware-3d', { seed: 4294967295 }, 'seed must be between 0 and 4294967294'],
+    ['stable-fast-3d', { texture_resolution: 4096 }, 'Invalid texture_resolution "4096"'],
+    ['stable-fast-3d', { remesh: 'voxel' }, 'Invalid remesh "voxel"'],
+    ['stable-point-aware-3d', { target_type: 'edge' }, 'Invalid target_type "edge"'],
+    ['stable-fast-3d', { foreground_ratio: Number.NaN }, 'foreground_ratio must be between'],
+  ])('%s rejects %j', (model, params, message) => {
+    const result = validate3DParams(model, params);
+    expect(result.valid).toBe(false);
+    expect(result.errors.join('; ')).toContain(message);
+  });
+
+  it('accepts texture_resolution as the string the API takes', () => {
+    expect(validate3DParams('stable-fast-3d', { texture_resolution: '1024' }).valid).toBe(true);
+  });
+
+  it('rejects an unknown model', () => {
+    expect(validate3DParams('stable-zero123', {})).toEqual({ valid: false, errors: ['Unknown 3D model: stable-zero123'] });
   });
 });
 

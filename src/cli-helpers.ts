@@ -13,7 +13,7 @@ import { InvalidArgumentError } from 'commander';
 import { getOutputDir } from './config.js';
 import { writeToFile, ensureDirectory, promptToFilename, generateTimestampedFilename, detectImageMime, logger } from './utils.js';
 import { redactUrl } from './http.js';
-import type { ImageResult, SD3Params, UpscaleParams } from './types/index.js';
+import type { ImageResult, ModelResult, SD3Params, UpscaleParams, Fast3DParams, PointAware3DParams, RemeshMode } from './types/index.js';
 
 export interface GenerateOptions {
   prompt: string[];
@@ -80,6 +80,18 @@ export interface ControlOptions {
   seed?: number;
   outputFormat?: string;
   stylePreset?: string;
+}
+
+export interface ThreeDOptions {
+  image: string;
+  textureResolution?: number;
+  foregroundRatio?: number;
+  remesh?: string;
+  vertexCount?: number;
+  targetType?: string;
+  targetCount?: number;
+  guidanceScale?: number;
+  seed?: number;
 }
 
 /**
@@ -325,6 +337,74 @@ export function buildControlParams(operation: string, options: ControlOptions): 
   }
 
   return params;
+}
+
+/**
+ * Map `sai 3d <model>` options to SDK parameters (API field names). Options
+ * that do not apply to the model are dropped here, so validation and the
+ * metadata file see only what is sent. Enum values are passed through as
+ * typed: `validate3DParams` rejects an unknown one before any request.
+ */
+export function build3DParams(model: string, options: ThreeDOptions): Fast3DParams | PointAware3DParams {
+  const common = {
+    texture_resolution: options.textureResolution,
+    foreground_ratio: options.foregroundRatio,
+    remesh: options.remesh as RemeshMode | undefined,
+  };
+  const params: Record<string, unknown> = model === 'stable-point-aware-3d'
+    ? {
+      ...common,
+      target_type: options.targetType,
+      target_count: options.targetCount,
+      guidance_scale: options.guidanceScale,
+      seed: options.seed,
+    }
+    : { ...common, vertex_count: options.vertexCount };
+  return Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined)) as Fast3DParams | PointAware3DParams;
+}
+
+/**
+ * Save a 3D result as `.glb` with a metadata JSON beside it, under
+ * `<outputDir or default>/<model>/`. The file is named after the input image.
+ *
+ * @returns the paths written
+ */
+export async function saveModelResult(
+  result: ModelResult,
+  inputImage: string,
+  model: string,
+  params: object,
+  outputDir?: string
+): Promise<{ modelPath: string; metadataPath: string }> {
+  const modelDir = path.join(outputDir || getOutputDir(), model);
+  await ensureDirectory(modelDir);
+
+  // Named after the input file's base name; a URL's query never reaches the name.
+  const base = path.basename(displayInput(inputImage).split('?')[0]).replace(/\.[^.]+$/, '') || model;
+  const filename = generateTimestampedFilename(promptToFilename(base), 'glb');
+  const modelPath = path.join(modelDir, filename);
+
+  await writeToFile(result.model, modelPath);
+  logger.info(`✓ 3D model saved: ${modelPath}`);
+
+  const metadataPath = path.join(modelDir, filename.replace(/\.glb$/, '_metadata.json'));
+  const metadata = {
+    model,
+    timestamp: new Date().toISOString(),
+    input: displayInput(inputImage),
+    parameters: recordSafeParams(params),
+    result: {
+      content_type: result.content_type,
+      finish_reason: result.finish_reason,
+      seed: result.seed,
+      bytes: result.model.length,
+      model_path: modelPath
+    }
+  };
+  await writeToFile(metadata, metadataPath);
+  logger.info(`✓ Metadata saved: ${metadataPath}`);
+
+  return { modelPath, metadataPath };
 }
 
 const EXTENSION_BY_MIME: Record<string, string> = {

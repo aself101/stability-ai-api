@@ -3,8 +3,10 @@
 /**
  * Stability AI CLI
  *
- * Command-line tool for generating and upscaling images using Stability AI API.
- * Supports Stable Diffusion 3.5, Stable Image Ultra/Core, and upscaling models.
+ * Command-line tool for Stability AI's image and 3D models, served by Comfy at
+ * stability.comfy.org since 2.0 (a Comfy API key; DECISIONS #24).
+ * Supports Stable Diffusion 3.5, Stable Image Ultra/Core, upscaling, editing,
+ * control, and image-to-3D.
  *
  * Usage:
  *   sai generate ultra --prompt "a cat"
@@ -21,11 +23,15 @@
  *     fast         Fast 4x upscaler (~1 second)
  *     conservative Conservative 20-40x upscaler (minimal alteration)
  *     creative     Creative 20-40x upscaler (reimagining, async)
+ *
+ *   3D:
+ *     fast         Stable Fast 3D - image to textured mesh (.glb)
+ *     point-aware  Stable Point Aware 3D (SPAR3D) - better unseen-side detail
  */
 
 import { Command } from 'commander';
 import { StabilityAPI } from './api.js';
-import { getStabilityApiKey, loadEnvFiles, validateModelParams, validateEditParams, validateControlParams, STYLE_PRESETS, ASPECT_RATIOS } from './config.js';
+import { getStabilityApiKey, loadEnvFiles, validateModelParams, validateEditParams, validateControlParams, validate3DParams, STYLE_PRESETS, ASPECT_RATIOS, API_KEY_ENV } from './config.js';
 import {
   createSpinner,
   setLogLevel,
@@ -42,12 +48,15 @@ import {
   buildUpscaleParams,
   buildEditParams,
   buildControlParams,
+  build3DParams,
   requiredString,
   parseIntOption,
   parseFloatOption,
   parseLogLevel,
   displayInput,
   saveImageResult,
+  saveModelResult,
+  type ThreeDOptions,
   type GenerateOptions,
   type UpscaleOptions,
   type EditOptions,
@@ -210,9 +219,22 @@ ADVANCED OPTIONS
         --negative-prompt "people, cars, buildings" \\
         --aspect-ratio "21:9"
 
+3D MODELS (image in, .glb out)
+
+18. Stable Fast 3D
+    $ sai 3d fast --image ./chair.png
+
+19. Stable Fast 3D, high-res texture, quad remesh
+    $ sai 3d fast --image ./chair.png \\
+        --texture-resolution 2048 --remesh quad
+
+20. Stable Point Aware 3D, capped at 5000 faces
+    $ sai 3d point-aware --image ./statue.png \\
+        --target-type face --target-count 5000
+
 UTILITY COMMANDS
 
-18. Check account credits
+21. Where to check credits (Comfy does not report them through this API)
     $ sai credits
 
 AUTHENTICATION OPTIONS:
@@ -220,16 +242,16 @@ AUTHENTICATION OPTIONS:
 A. CLI flag (highest priority)
    $ sai generate ultra --api-key YOUR_KEY --prompt "test"
 
-B. Environment variable
-   $ export STABILITY_API_KEY=YOUR_KEY
+B. Environment variable (a Comfy key: https://platform.comfy.org/profile/api-keys)
+   $ export COMFY_API_KEY=YOUR_KEY
    $ sai generate ultra --prompt "test"
 
 C. Local .env file (current directory)
-   $ echo "STABILITY_API_KEY=YOUR_KEY" > .env
+   $ echo "COMFY_API_KEY=YOUR_KEY" > .env
    $ sai generate ultra --prompt "test"
 
 D. Global config (for global installs)
-   $ mkdir -p ~/.stability && echo "STABILITY_API_KEY=YOUR_KEY" > ~/.stability/.env
+   $ mkdir -p ~/.stability && echo "COMFY_API_KEY=YOUR_KEY" > ~/.stability/.env
    $ sai generate ultra --prompt "test"
 
 ${'='.repeat(60)}
@@ -243,9 +265,9 @@ const program = new Command();
 
 program
   .name('sai')
-  .description('Stability AI image generation and upscaling CLI')
+  .description('Stability AI image and 3D models via Comfy (stability.comfy.org)')
   .version(pkg.version)
-  .option('--api-key <key>', 'Stability AI API key (overrides env var)')
+  .option('--api-key <key>', `Comfy API key (overrides ${API_KEY_ENV})`)
   .option('--output-dir <dir>', 'Output directory for generated images')
   .option('--log-level <level>', 'Log level (debug, info, warn, error)', parseLogLevel, 'info')
   .option('--examples', 'Show usage examples and exit');
@@ -366,11 +388,45 @@ upscaleCmd
   });
 
 /**
+ * 3D command with subcommands
+ */
+const threeDCmd = program
+  .command('3d')
+  .description('Generate a 3D model (.glb) from one image');
+
+threeDCmd
+  .command('fast')
+  .description('Stable Fast 3D: image to textured mesh in seconds')
+  .requiredOption('-i, --image <path>', 'Input image path (jpeg, png, webp)')
+  .option('--texture-resolution <px>', 'Texture resolution: 512, 1024, 2048 (server default 1024)', parseIntOption)
+  .option('--foreground-ratio <n>', 'How much of the frame the object fills, 0.1-1 (server default 0.85)', parseFloatOption)
+  .option('--remesh <mode>', 'Remesh: none, triangle, quad (server default none)')
+  .option('--vertex-count <n>', 'Simplify to this many vertices, -1 (no limit) to 20000 (server default -1)', parseIntOption)
+  .action(async (options: ThreeDOptions, command: Command) => {
+    await handle3DCommand('stable-fast-3d', options, command.optsWithGlobals() as GlobalOptions);
+  });
+
+threeDCmd
+  .command('point-aware')
+  .description('Stable Point Aware 3D (SPAR3D): better detail on the unseen side')
+  .requiredOption('-i, --image <path>', 'Input image path (jpeg, png, webp)')
+  .option('--texture-resolution <px>', 'Texture resolution: 512, 1024, 2048 (server default 1024)', parseIntOption)
+  .option('--foreground-ratio <n>', 'Padding around the object, 1-2 (server default 1.3)', parseFloatOption)
+  .option('--remesh <mode>', 'Remesh: none, triangle, quad (server default none)')
+  .option('--target-type <type>', 'What --target-count counts: none, vertex, face (server default none)')
+  .option('--target-count <n>', 'Target vertex/face count, 100-20000 (server default 1000)', parseIntOption)
+  .option('--guidance-scale <n>', 'Point-cloud guidance, 1-10 (server default 3)', parseFloatOption)
+  .option('-s, --seed <number>', 'Random seed, 0-4294967294 (0: random)', parseIntOption)
+  .action(async (options: ThreeDOptions, command: Command) => {
+    await handle3DCommand('stable-point-aware-3d', options, command.optsWithGlobals() as GlobalOptions);
+  });
+
+/**
  * Credits command - Check account credits
  */
 program
   .command('credits')
-  .description('Check account credits')
+  .description('Where to check credits (Comfy does not report them through this API)')
   .action(async (_options: unknown, command: Command) => {
     await handleCreditsCommand(command.optsWithGlobals() as GlobalOptions);
   });
@@ -834,29 +890,60 @@ async function handleUpscaleCommand(model: string, options: UpscaleOptions, glob
  * Handle credits command execution
  */
 async function handleCreditsCommand(globalOptions: GlobalOptions): Promise<void> {
+  // Comfy answers /v1/user/balance with a fixed `credits: 0` (its migration
+  // docs), so querying it would print a balance that is always wrong. Until
+  // 2.0 this printed Stability's real balance. See docs/DECISIONS.md #24.
+  setLogLevel(globalOptions.logLevel);
+  logger.warn('Comfy does not report credits through this API (its /v1/user/balance always answers 0).');
+  logger.warn('Check the balance of the workspace that owns your key at https://platform.comfy.org (Settings → Billing).');
+}
+
+/**
+ * Handle `sai 3d <model>`: validate, submit, save the .glb and its metadata.
+ */
+async function handle3DCommand(model: string, options: ThreeDOptions, globalOptions: GlobalOptions): Promise<void> {
   try {
-    // Set log level
     setLogLevel(globalOptions.logLevel);
 
-    // Get API key
-    const apiKey = getStabilityApiKey(globalOptions.apiKey || null);
+    if (!options.image || !existsSync(options.image)) {
+      logger.error(`Error: Image file not found: ${displayInput(options.image)}`);
+      process.exit(1);
+    }
 
-    // Initialize API client
-    const api = new StabilityAPI(apiKey, undefined, globalOptions.logLevel);
+    const params = build3DParams(model, options);
+    const validation = validate3DParams(model, params as Record<string, unknown>);
+    if (!validation.valid) {
+      logger.error('Parameter validation failed:');
+      validation.errors.forEach(err => logger.error(`  - ${err}`));
+      process.exit(1);
+    }
 
-    logger.info('Fetching account credits...');
-
-    // Get balance
-    const balance = await api.getBalance();
+    const api = new StabilityAPI(getStabilityApiKey(globalOptions.apiKey || null), undefined, globalOptions.logLevel);
 
     logger.info('='.repeat(60));
-    logger.info('Account Credits:');
-    logger.info(`  Credits: ${balance.credits.toFixed(4)}`);
+    logger.info(`Generating 3D model: ${model}`);
+    logger.info(`Input: ${displayInput(options.image)}`);
     logger.info('='.repeat(60));
 
+    const spinner = createSpinner(`${model}...`);
+    spinner.start();
+    let result;
+    try {
+      result = model === 'stable-point-aware-3d'
+        ? await api.generatePointAware3D(options.image, params)
+        : await api.generateFast3D(options.image, params);
+      spinner.stop(`✓ ${model} completed successfully`);
+    } catch (error) {
+      spinner.stop();
+      throw error;
+    }
+
+    await saveModelResult(result, options.image, model, params, globalOptions.outputDir);
+    logger.info('='.repeat(60));
+    logger.info('✓ 3D generation complete!');
+    logger.info('='.repeat(60));
   } catch (error) {
-    const err = toError(error);
-    logger.error(`Failed to fetch credits: ${err.message}`);
+    logger.error(`\n✗ Error: ${toError(error).message}`);
     process.exit(1);
   }
 }

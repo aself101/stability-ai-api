@@ -1,7 +1,7 @@
 {
   "name": "stability-ai-api",
-  "version": "1.0.1",
-  "description": "Generates, upscales, edits and controls images through the Stability AI API (Stable Diffusion 3.5, Ultra, Core), with a CLI",
+  "version": "2.0.0",
+  "description": "Generates, upscales, edits and controls images, and turns images into 3D models, with Stability AI's models through Comfy's Stability-compatible API (Stable Diffusion 3.5, Ultra, Core, Stable Fast 3D, SPAR3D), with a CLI",
   "main": "dist/api.js",
   "types": "dist/api.d.ts",
   "type": "module",
@@ -51,15 +51,18 @@
     "sai:control:style": "tsx src/cli.ts control style",
     "sai:control:style-transfer": "tsx src/cli.ts control style-transfer",
     "sai:control:examples": "tsx src/cli.ts control examples",
+    "sai:3d:fast": "tsx src/cli.ts 3d fast",
+    "sai:3d:point-aware": "tsx src/cli.ts 3d point-aware",
     "test": "vitest run",
     "test:watch": "vitest watch",
     "test:ui": "vitest --ui",
     "test:coverage": "vitest run --coverage",
-    "prepublishOnly": "npm run build && tsx scripts/check-spec-drift.ts --control --snapshot docs/openapi-snapshot-2026-09-22.json && npm run check:spec:snapshot && npm test",
+    "prepublishOnly": "npm run build && tsx scripts/check-spec-drift.ts --control --snapshot docs/openapi-snapshot-2026-09-22.json && npm run check:spec:snapshot && npm run check:routes && npm test",
     "check:spec": "tsx scripts/check-spec-drift.ts",
     "check:spec:snapshot": "tsx scripts/check-spec-drift.ts --snapshot docs/openapi-snapshot-2026-09-22.json",
     "check:spec:control": "tsx scripts/check-spec-drift.ts --control",
-    "verify": "npm run build && npm run check:spec:control && npm run check:spec && npm test"
+    "verify": "npm run build && npm run check:spec:control && npm run check:spec && npm run check:routes && npm test",
+    "check:routes": "tsx scripts/check-comfy-routes.ts"
   },
   "keywords": [
     "stability-ai",
@@ -71,6 +74,11 @@
     "text-to-image",
     "image-to-image",
     "upscale",
+    "comfy",
+    "stable-fast-3d",
+    "spar3d",
+    "image-to-3d",
+    "glb",
     "cli",
     "typescript"
   ],

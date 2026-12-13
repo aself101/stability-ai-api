@@ -29,6 +29,8 @@ bfl's `docs/DECISIONS.md` number, so a fix to one package can be carried to the 
 - [21. Known gaps recorded rather than fixed in 1.0](#21-known-gaps-recorded-rather-than-fixed-in-10)
 - [22. Task ids are validated before they are put in a URL](#22-task-ids-are-validated-before-they-are-put-in-a-url)
 - [23. `undici` is a dependency, pinned to major 7](#23-undici-is-a-dependency-pinned-to-major-7)
+- [24. 2.0: the API moved to Comfy; same paths, a Comfy key](#24-20-the-api-moved-to-comfy-same-paths-a-comfy-key)
+- [25. 2.0: the two 3D models](#25-20-the-two-3d-models)
 
 ## 1. Scope of the 1.0 endpoint set
 
@@ -40,7 +42,9 @@ SD 3.5, conservative `creativity`, creative `style_preset`) and one model (#5).
 
 **Deliberately out of scope** (Alex, 2026-09-22): Stable Fast 3D and SPAR3D
 (`/v2beta/3d/*`), Stable Audio 1 and 2 (`/v2beta/audio/*`), the v1 SDXL engine routes,
-and the superseded `/v2alpha/generation/*` routes. 3D and audio produce different
+and the superseded `/v2alpha/generation/*` routes. **(2.0)** The two 3D models are now in
+scope (Alex, 2026-12-13; #25). Audio stayed with Stability when the image and 3D API
+moved to Comfy (#24), so it is out of this package's reach as well as its scope. 3D and audio produce different
 media and belong in their own modules if they come at all. The drift check (#3) walks
 `ENDPOINT_FIELDS`, not the spec's path list, so these do not register as drift.
 
@@ -104,6 +108,17 @@ stale. The control exercises exactly that case.
 on drift. Switch to the snapshot and go looking. The URL being undocumented is the
 most fragile assumption in this package.
 
+**(2.0)** The wrapper no longer calls Stability, but this check still reads Stability's
+spec. Comfy publishes none for `stability.comfy.org` (`/openapi`, `/openapi.json`,
+`/v2alpha/openapi`, `/v2beta/openapi.json` and `/docs` all 404, 2026-12-13), and its
+migration guide says the paths and request bodies are unchanged. So the spec checks a
+contract Comfy claims to keep, not Comfy's server. That gap has two halves. Whether
+Comfy serves each path is now checked (`check:routes`, #24). Whether Comfy accepts each
+field is not: it authenticates before it validates (#4), so only a keyed call can tell.
+The spec at `api.stability.ai/v2alpha/openapi` still answered 200 on 2026-12-13, with
+the same path set as the 09-22 snapshot. When it goes, the snapshot becomes the only
+source.
+
 ## 4. The server's validator is an oracle, and it is free
 
 Stability validates request parameters **before** authentication. A request with a
@@ -118,6 +133,13 @@ All three "where the spec and server disagree" findings in #5 came from this, on
 
 **Breaks if:** Stability moves auth ahead of validation, so every probe returns 401.
 When that happens, probes need a real key and a live call, which costs credits.
+
+**(2.0) It broke at the move to Comfy.** `stability.comfy.org` answers 401 to an invalid
+or missing key whatever the parameters: `aspect_ratio=bogus` on core and
+`texture_resolution=777` on Stable Fast 3D both got 401, not 400 (2026-12-13). Field
+probes now need a Comfy key, though a request the validator rejects is presumably still
+unbilled [VERIFY]. What is still free is *route* existence: Comfy routes before it
+authenticates (unknown path → 404), which is what `check:routes` uses.
 
 ## 5. Where the spec and the server disagreed
 
@@ -396,7 +418,9 @@ from scripts. Alex chose the CLI exit code (2026-09-22).
   bytes have no guard; a change there shows up at runtime, after billing. The
   response-shape guards (#16) make it loud rather than silent.
 - **402 semantics** are mapped by HTTP convention; not confirmed that Stability uses
-  402 for an empty balance.
+  402 for an empty balance. **(2.0)** Comfy's migration guide says a 402 means the
+  workspace is out of credits, so the mapping now has a documented source; it is still
+  unobserved.
 - **The final poll can get a tiny budget.** If the last sleep ends just before the
   timeout, the last poll has milliseconds and reports `StabilityTaskTimeoutError`
   even if the image finished in that window; `sai result <taskId>` recovers it.
@@ -436,3 +460,102 @@ than by pinning undici to whatever `undici-types` happens to be.
 local server: with undici 8 installed all four of its tests fail (checked). Revisit
 when Node's bundled undici reaches 8 — then a bump becomes possible, and this test
 says whether it works.
+
+## 24. 2.0: the API moved to Comfy; same paths, a Comfy key
+
+Stability AI handed its image and 3D API to Comfy. Comfy serves it two ways: a
+**compatibility endpoint**, `https://stability.comfy.org`, with Stability's paths, multipart
+bodies and responses unchanged and `Authorization: Bearer <Comfy key>`; and its native
+**Comfy Router** (`api.comfy.org/v2/models/stability/<model>`), which takes JSON, an
+`X-API-Key` header, inputs as Comfy-signed asset URLs, and returns a URL to the result
+instead of bytes. Sources: Comfy's [migration guide](https://docs.comfy.org/development/comfy-router/stability-migration)
+and [transition page](https://comfy.org/stability), read 2026-12-13.
+
+**Observed 2026-12-13.** With Alex's Stability key, `GET api.stability.ai/v1/user/balance`
+→ 200, but `POST /v2beta/stable-image/generate/core` and `POST /v2beta/3d/stable-fast-3d`
+→ `410 endpoint_sunset`. 1.0.1 was already broken for every generation call.
+
+**Decision (Alex): the compatibility endpoint, with the same paths and options.** It is a
+host and key change, so every method, option, constraint table, the drift check and the
+payload tests carry over as they are. The Router would have meant a second request
+format, an asset-upload step, and a result download, for the same models and the same
+Comfy credits. If the compatibility endpoint is ever retired, that is the next move, and
+it would be a new major.
+
+**The key is read from `COMFY_API_KEY`, and `STABILITY_API_KEY` is never a fallback.**
+Falling back would have looked kind: un-migrated environments would get a 401 with a
+helpful message instead of a "key not found". But the value in that variable is a live
+Stability credential (Alex's still read the balance on 12-13), and the fallback would
+send it to a third party on every call, where it authenticates nothing. So it is not
+read, and `missingKeyMessage()` names it when it is the only key set. The exported
+`getStabilityApiKey` keeps its name for compatibility. An explicit key is sent as given,
+including an `sk-` one; the 401 message then says a Stability key does not work.
+*Rejected:* refusing `sk-` keys client-side. Comfy's key format is not documented, and a
+prefix rule would be a guess that could block a valid key.
+
+**`getBalance()` is kept and deprecated; `sai credits` stops calling it.** Comfy answers
+`/v1/user/balance` with a fixed `credits: 0` (migration guide). The library method keeps
+its 1.x contract, returning what the server says, and documents the 0. The CLI command
+exists to show a balance, and 0 would be a wrong one, so it prints where to look instead.
+*Rejected:* removing the method. That breaks callers for no gain, since the route still
+answers.
+
+**Where the two Comfy pages disagree.** The transition page lists creative upscale,
+results polling and `/v1/user/*` as not supported. The migration guide lists creative
+upscale and replace-background-and-relight as async routes, documents
+`GET /v2beta/results/{id}` polling, and says the balance routes answer for SDK
+compatibility. A request with no key answers 401 on all of them and 404 on an invented
+path, so Comfy at least routes them. The wrapper keeps them, and the live battery below
+decides.
+
+**Live battery before release [VERIFY], not run: no Comfy key was available.** One call
+each to: core (sync image), SD 3.5 Flash (the `KNOWN_DIVERGENCES` model), creative
+upscale (async submit + results polling), remove-background, Stable Fast 3D and SPAR3D.
+For the 3D calls, record: whether `accept: model/gltf-binary` is accepted (the 1.x default
+`image/*` was not used, because the spec declares only `model/gltf-binary` for the 200);
+the response content type; whether `seed` / `finish-reason` headers come back; and that
+the bytes open as a GLB. Also: a `402` from an empty workspace, if one is to hand.
+
+**Guarded by** `check:routes` (CI, `verify`, `prepublishOnly`): every wrapped path must
+answer 401 without a key, and two decoy paths must answer 404, so a blanket 401 fails
+rather than passes. Run against `api.stability.ai`, it reports 20 of 23 FAIL. In the
+tests, `never falls back to STABILITY_API_KEY` (config and client) fails when the 1.x
+fallback is put back (checked).
+
+**Breaks if:** Comfy retires the compatibility endpoint (Router migration), starts
+validating before auth (then #4's free probes return, which is welcome), or changes a
+path. `check:routes` catches the last of these.
+
+## 25. 2.0: the two 3D models
+
+`generateFast3D` and `generatePointAware3D` follow the package's existing pattern:
+fields in `ENDPOINT_FIELDS` (so the drift check and the payload test cover them), ranges
+and enums in a `THREED_CONSTRAINTS` table with a `validate3DParams` the CLI runs, and
+`_submit` underneath. Fields and ranges come from Stability's spec snapshot, which
+Comfy says it keeps. The native Router schemas Comfy publishes give the same names,
+ranges and defaults.
+
+**The response is a GLB, not an image, so it has its own result type.** `ModelResult`
+holds `{ model: Buffer, content_type?, finish_reason?, seed? }`. *Rejected:* reusing
+`ImageResult` with a GLB in `image`. That would make `isImageResult`, `saveImageResult`
+and every `.image` consumer accept a mesh as a picture. `_sendRaw` recognises a model by
+a `model/*` content type or the GLB magic (`glTF`, 12-byte header). It matches the image
+rule, under which billed bytes are kept whatever their label (#16).
+
+**`texture_resolution` is a number in the wrapper and a string in the spec**
+(`enum: ["512","1024","2048"]`). The value goes out as a multipart string either way,
+the drift check compares enums as strings, and a number is what a caller means.
+
+**`foreground_ratio` differs by model:** 0.1-1 (default 0.85) on Stable Fast 3D, where it
+is how much of the frame the object fills, and 1-2 (default 1.3) on SPAR3D, where it is
+padding. The constraint table keeps them apart and the drift control seeds a change in
+the SPAR3D one.
+
+**No cross-field rules.** SPAR3D's `target_count` only matters when `target_type` is not
+`none`. The wrapper still sends it when set, as it sends any field set (#2), rather than
+guessing that the server rejects the combination.
+
+**Breaks if:** the response comes back as JSON with a URL (the Router's shape) on the
+compatibility host. That throws `StabilityResponseError` with the body attached, as
+intended (#16), and the live battery (#24) is where it would show first.
+

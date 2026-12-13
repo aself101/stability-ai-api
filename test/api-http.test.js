@@ -7,6 +7,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdtempSync, writeFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import {
   StabilityAPI,
   StabilityResponseError,
@@ -17,7 +20,7 @@ import {
   isTransientError,
 } from '../src/api.js';
 import { BASE_URL, MAX_RETRIES } from '../src/config.js';
-import { stubFetch, imageResponse, jsonResponse, networkFailure, formFields, PNG_BYTES } from './helpers/fetch-mock.js';
+import { stubFetch, imageResponse, modelResponse, jsonResponse, networkFailure, formFields, PNG_BYTES, GLB_BYTES } from './helpers/fetch-mock.js';
 
 let api;
 
@@ -57,6 +60,78 @@ describe('synchronous image responses', () => {
     // content-type would omit it and the server could not parse the body.
     expect(Object.keys(init.headers).map(k => k.toLowerCase())).not.toContain('content-type');
     expect(formFields(init).prompt).toBe('a lighthouse');
+  });
+});
+
+describe('3D model responses', () => {
+  let dir;
+  let png;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sai-3d-'));
+    png = join(dir, 'chair.png');
+    writeFileSync(png, PNG_BYTES);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it.each([
+    ['generateFast3D', '/v2beta/3d/stable-fast-3d'],
+    ['generatePointAware3D', '/v2beta/3d/stable-point-aware-3d'],
+  ])('%s posts the image and returns the .glb bytes', async (method, path) => {
+    const calls = stubFetch(() => modelResponse());
+
+    const result = await api[method](png);
+
+    expect(calls[0].url).toBe(`${BASE_URL}${path}`);
+    expect(calls[0].init.method).toBe('POST');
+    expect(calls[0].init.headers.authorization).toBe('Bearer sk-test-key-1234567890');
+    // The spec declares only model/gltf-binary for the 200; image/* would be a lie.
+    expect(calls[0].init.headers.accept).toBe('model/gltf-binary');
+    expect(formFields(calls[0].init)).toEqual({ image: { filename: 'chair.png', type: 'image/png', size: PNG_BYTES.length } });
+    expect(Buffer.isBuffer(result.model)).toBe(true);
+    expect(result.model.equals(GLB_BYTES)).toBe(true);
+    expect(result.content_type).toBe('model/gltf-binary');
+  });
+
+  it('keeps a .glb served under a generic content type (recognised by its magic)', async () => {
+    stubFetch(() => new Response(GLB_BYTES, { status: 200, headers: { 'content-type': 'application/octet-stream' } }));
+
+    const result = await api.generateFast3D(png);
+
+    expect(result.model.equals(GLB_BYTES)).toBe(true);
+  });
+
+  it('reads seed and finish-reason headers when the server sends them', async () => {
+    stubFetch(() => modelResponse({ seed: '7', 'finish-reason': 'SUCCESS' }));
+
+    const result = await api.generatePointAware3D(png, { seed: 7 });
+
+    expect(result).toMatchObject({ seed: '7', finish_reason: 'SUCCESS' });
+  });
+
+  it('throws StabilityResponseError when a 3D endpoint answers with an image', async () => {
+    stubFetch(() => imageResponse());
+
+    const error = await api.generateFast3D(png).catch(e => e);
+
+    expect(error).toBeInstanceOf(StabilityResponseError);
+    expect(error.message).toContain('Expected a .glb model from /v2beta/3d/stable-fast-3d');
+  });
+
+  it('throws StabilityResponseError when a 3D endpoint answers with JSON', async () => {
+    stubFetch(() => jsonResponse(200, { id: 'abc' }));
+
+    const error = await api.generatePointAware3D(png).catch(e => e);
+
+    expect(error).toBeInstanceOf(StabilityResponseError);
+  });
+
+  it('does not take a JSON body starting with "glTF"-like text for a model', async () => {
+    // Fewer than 12 bytes: too short to be a GLB header.
+    stubFetch(() => new Response('glTF', { status: 200, headers: { 'content-type': 'text/plain' } }));
+
+    const error = await api.generateFast3D(png).catch(e => e);
+
+    expect(error).toBeInstanceOf(StabilityResponseError);
   });
 });
 
@@ -110,8 +185,8 @@ describe('async task responses', () => {
 
 describe('error mapping', () => {
   const cases = [
-    [401, 'Authentication failed. Check your API key (keys: https://platform.stability.ai/account/keys).'],
-    [402, 'Payment required: check your Stability credit balance.'],
+    [401, 'Authentication failed. Check your Comfy API key (keys: https://platform.comfy.org/profile/api-keys); a Stability AI key does not work here.'],
+    [402, 'Payment required: add credits to the Comfy workspace that owns this key (Settings → Billing).'],
     [403, 'Forbidden: flagged by content moderation, or not permitted for this key.'],
     [413, 'Request payload too large (max 10MB).'],
     [429, 'Rate limit exceeded. Please wait before retrying.'],
@@ -173,7 +248,7 @@ describe('error mapping', () => {
     expect(error.body).toEqual({ errors: ['upstream exploded at node-7'] });
   });
 
-  it('refuses to follow a redirect from the API (the key stays on api.stability.ai)', async () => {
+  it('refuses to follow a redirect from the API (the key stays on the API host)', async () => {
     const calls = stubFetch(() => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/steal' } }));
 
     const error = await api.generateCore({ prompt: 'p' }).catch(e => e);
@@ -397,6 +472,6 @@ describe('getBalance', () => {
 
     expect(error).toBeInstanceOf(StabilityHttpError);
     expect(error.status).toBe(401);
-    expect(error.message).toBe('Authentication failed. Check your API key (keys: https://platform.stability.ai/account/keys).');
+    expect(error.message).toBe('Authentication failed. Check your Comfy API key (keys: https://platform.comfy.org/profile/api-keys); a Stability AI key does not work here.');
   });
 });

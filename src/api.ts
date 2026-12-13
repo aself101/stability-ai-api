@@ -1,8 +1,10 @@
 /**
  * Stability AI API Wrapper
  *
- * Comprehensive Node.js wrapper for the Stability AI REST API.
- * Supports Stable Diffusion image generation and upscaling.
+ * Node.js wrapper for Stability AI's image and 3D API, served by Comfy at
+ * `https://stability.comfy.org` since Stability handed the API over (2.0;
+ * docs/DECISIONS.md #24). Same paths and request bodies; a Comfy API key.
+ * Covers generation, upscaling, editing, control, and image-to-3D.
  *
  * @example
  * import { StabilityAPI } from './api.js';
@@ -16,13 +18,16 @@
 
 import { logger, buildFormData, createSpinner, toError, setLogLevel, detectImageMime } from './utils.js';
 import { request, requestJson, StabilityHttpError, StabilityNetworkError, StabilityTimeoutError } from './http.js';
-import { BASE_URL, MODEL_ENDPOINTS, EDIT_ENDPOINTS, CONTROL_ENDPOINTS, ENDPOINT_FIELDS, DEFAULT_POLL_INTERVAL, DEFAULT_TIMEOUT, MAX_RETRIES, imageToImageErrors } from './config.js';
+import { BASE_URL, API_KEY_ENV, API_KEY_URL, MODEL_ENDPOINTS, EDIT_ENDPOINTS, CONTROL_ENDPOINTS, THREED_ENDPOINTS, ENDPOINT_FIELDS, DEFAULT_POLL_INTERVAL, DEFAULT_TIMEOUT, MAX_RETRIES, imageToImageErrors, missingKeyMessage } from './config.js';
 import type {
   StabilityApiOptions,
   ImageResult,
+  ModelResult,
   TaskResult,
   CreditsResult,
   WaitResultOptions,
+  Fast3DParams,
+  PointAware3DParams,
   UltraParams,
   CoreParams,
   SD3Params,
@@ -133,6 +138,16 @@ export function isImageResult(value: unknown): value is ImageResult {
   return typeof value === 'object' && value !== null && 'image' in value && Buffer.isBuffer(value.image);
 }
 
+/** Runtime check for a 3D result (.glb bytes). */
+export function isModelResult(value: unknown): value is ModelResult {
+  return typeof value === 'object' && value !== null && 'model' in value && Buffer.isBuffer(value.model);
+}
+
+/** A binary glTF file starts with the ASCII magic `glTF` (GLB spec §4.4.1). */
+function isGlb(bytes: Buffer): boolean {
+  return bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'glTF';
+}
+
 /** Runtime check for a balance response. */
 function isCreditsResult(value: unknown): value is CreditsResult {
   return typeof value === 'object' && value !== null && 'credits' in value && typeof value.credits === 'number';
@@ -166,7 +181,9 @@ export class StabilityAPI {
    * Create a new Stability AI API client.
    *
    * Takes the key positionally or an options object. With no key, falls back
-   * to the `STABILITY_API_KEY` environment variable. The library never reads
+   * to the `COMFY_API_KEY` environment variable (never `STABILITY_API_KEY`:
+   * a Stability key does not authenticate on Comfy, and sending it there would
+   * disclose it — docs/DECISIONS.md #24). The library never reads
    * `.env` files itself (call `loadEnvFiles()` from `stability-ai-api/config`
    * to opt in). A missing key is reported on the first request, not here.
    *
@@ -179,16 +196,16 @@ export class StabilityAPI {
    * @param logLevel - Logging level: debug, info, warn, error (positional form only)
    *
    * @example
-   * const api = new StabilityAPI();                    // STABILITY_API_KEY
-   * const api = new StabilityAPI('sk-xxxxx');
-   * const api = new StabilityAPI({ apiKey: 'sk-xxxxx', logLevel: 'warn' });
+   * const api = new StabilityAPI();                    // COMFY_API_KEY
+   * const api = new StabilityAPI('your-comfy-key');
+   * const api = new StabilityAPI({ apiKey: 'your-comfy-key', logLevel: 'warn' });
    */
   constructor(apiKeyOrOptions?: string | StabilityApiOptions | null, baseUrl?: string, logLevel?: string) {
     const options: StabilityApiOptions =
       typeof apiKeyOrOptions === 'object' && apiKeyOrOptions !== null
         ? apiKeyOrOptions
         : { apiKey: apiKeyOrOptions ?? undefined, baseUrl, logLevel };
-    const apiKey = options.apiKey ?? process.env.STABILITY_API_KEY ?? '';
+    const apiKey = options.apiKey ?? process.env[API_KEY_ENV] ?? '';
     baseUrl = options.baseUrl ?? BASE_URL;
     // Only touch the shared logger when a level was asked for: it is module
     // state, and a default here reset any earlier setLogLevel() for everyone.
@@ -218,7 +235,7 @@ export class StabilityAPI {
    */
   private _verifyApiKey(): void {
     if (!this.apiKey) {
-      throw new Error('API key is required. Please provide STABILITY_API_KEY.');
+      throw new Error(`API key is required. ${missingKeyMessage()}`);
     }
   }
 
@@ -253,12 +270,14 @@ export class StabilityAPI {
     const errors = (body as ErrorResponseData | undefined)?.errors;
     let message: string;
     if (status === 401) {
-      message = 'Authentication failed. Check your API key (keys: https://platform.stability.ai/account/keys).';
+      // Comfy answers a Stability key (sk-…) with 401 too; say so, since an
+      // un-migrated key is the likeliest cause right after the move.
+      message = `Authentication failed. Check your Comfy API key (keys: ${API_KEY_URL}); a Stability AI key does not work here.`;
     } else if (status === 402) {
-      // HTTP 402 Payment Required. [VERIFY] that Stability uses it for an empty
-      // balance; mapped so an out-of-credits account is not reported as a
-      // generic failure under NODE_ENV=production.
-      message = 'Payment required: check your Stability credit balance.';
+      // HTTP 402 Payment Required: Comfy's docs say a 402 means the workspace
+      // is out of credits. Mapped so it is not reported as a generic failure
+      // under NODE_ENV=production.
+      message = 'Payment required: add credits to the Comfy workspace that owns this key (Settings → Billing).';
     } else if (status === 403) {
       // Usually content moderation, but a 403 can also be an access/permission
       // refusal; the server's own reason is on error.body.
@@ -284,6 +303,7 @@ export class StabilityAPI {
    * Response shapes, by status and content-type:
    * - 200 `image/*` — synchronous result: image bytes, with `finish-reason`
    *   and `seed` carried in response headers.
+   * - 200 `model/gltf-binary` — a 3D result: .glb bytes (2.0).
    * - 202 — async task still running: JSON body (`{ id, status }`). Under
    *   axios this arrived as a raw ArrayBuffer and was returned unparsed.
    * - 200 JSON — async submission answered with 200 (`{ id }`, e.g.
@@ -302,7 +322,7 @@ export class StabilityAPI {
     endpoint: string,
     formData: FormData | null = null,
     options: { headers?: Record<string, string>; timeoutMs?: number } = {}
-  ): Promise<{ status: number; result: ImageResult | TaskResult | Record<string, unknown> }> {
+  ): Promise<{ status: number; result: ImageResult | ModelResult | TaskResult | Record<string, unknown> }> {
     this._verifyApiKey();
 
     const url = `${this.baseUrl}${endpoint}`;
@@ -323,7 +343,7 @@ export class StabilityAPI {
         headers,
         ...(formData && method === 'POST' ? { form: formData } : {}),
         timeoutMs: options.timeoutMs ?? API_TIMEOUT_MS,
-        // The API does not redirect; refusing keeps the API key on api.stability.ai.
+        // The API does not redirect; refusing keeps the API key on the API host.
         maxRedirects: 0,
       });
     } catch (error) {
@@ -344,6 +364,21 @@ export class StabilityAPI {
         status,
         result: {
           image: bytes,
+          finish_reason: resHeaders.get('finish-reason') ?? undefined,
+          seed: resHeaders.get('seed') ?? undefined
+        }
+      };
+    }
+
+    // A 3D result. Checked by label or by the GLB magic, for the same reason
+    // images are: the bytes were billed, so do not discard them over a label.
+    if (status === 200 && (contentType.startsWith('model/') || isGlb(bytes))) {
+      logger.info(`Received 3D model response (${bytes.length} bytes)`);
+      return {
+        status,
+        result: {
+          model: bytes,
+          content_type: contentType || undefined,
           finish_reason: resHeaders.get('finish-reason') ?? undefined,
           seed: resHeaders.get('seed') ?? undefined
         }
@@ -386,7 +421,7 @@ export class StabilityAPI {
     endpoint: string,
     formData: FormData | null = null,
     options: { headers?: Record<string, string>; timeoutMs?: number } = {}
-  ): Promise<ImageResult | TaskResult | Record<string, unknown>> {
+  ): Promise<ImageResult | ModelResult | TaskResult | Record<string, unknown>> {
     return (await this._sendRaw(method, endpoint, formData, options)).result;
   }
 
@@ -405,8 +440,9 @@ export class StabilityAPI {
   private async _submit(
     path: string,
     values: object,
-    files: Record<string, string | Buffer | undefined> = {}
-  ): Promise<ImageResult | TaskResult | Record<string, unknown>> {
+    files: Record<string, string | Buffer | undefined> = {},
+    options: { headers?: Record<string, string> } = {}
+  ): Promise<ImageResult | ModelResult | TaskResult | Record<string, unknown>> {
     const fields = ENDPOINT_FIELDS[path];
     if (!fields) {
       throw new Error(`No ENDPOINT_FIELDS entry for ${path}`);
@@ -415,7 +451,7 @@ export class StabilityAPI {
     const text = Object.fromEntries(fields.text.map(f => [f, source[f]]));
     const fileParts = Object.fromEntries(fields.files.map(f => [f, files[f]]));
     const formData = await buildFormData(text, fileParts);
-    return await this._makeFormDataRequest('POST', path, formData);
+    return await this._makeFormDataRequest('POST', path, formData, options);
   }
 
   /**
@@ -431,6 +467,25 @@ export class StabilityAPI {
     const result = await this._submit(path, values, files);
     if (isImageResult(result)) return result;
     throw new StabilityResponseError(`Expected an image from ${path}`, result);
+  }
+
+  /**
+   * `_submit` for a 3D endpoint: the response must be a .glb.
+   *
+   * Sends `accept: model/gltf-binary` instead of the image default: the spec
+   * declares only that content type for the 200, and the endpoints never
+   * return an image.
+   *
+   * @throws StabilityResponseError if the server answered 2xx with anything else
+   */
+  private async _submitModel(
+    path: string,
+    values: object,
+    files: Record<string, string | Buffer | undefined>
+  ): Promise<ModelResult> {
+    const result = await this._submit(path, values, files, { headers: { 'accept': 'model/gltf-binary' } });
+    if (isModelResult(result)) return result;
+    throw new StabilityResponseError(`Expected a .glb model from ${path}`, result);
   }
 
   /**
@@ -574,12 +629,12 @@ export class StabilityAPI {
    * @param taskId - Task ID
    * @returns Task result
    */
-  async getResult(taskId: string): Promise<ImageResult | TaskResult | Record<string, unknown>> {
+  async getResult(taskId: string): Promise<ImageResult | ModelResult | TaskResult | Record<string, unknown>> {
     return (await this._fetchResult(taskId, API_TIMEOUT_MS)).result;
   }
 
   /** One results poll with an explicit idle timeout (see waitForResult). */
-  private async _fetchResult(taskId: string, timeoutMs: number): Promise<{ status: number; result: ImageResult | TaskResult | Record<string, unknown> }> {
+  private async _fetchResult(taskId: string, timeoutMs: number): Promise<{ status: number; result: ImageResult | ModelResult | TaskResult | Record<string, unknown> }> {
     assertTaskId(taskId);
     const endpoint = `${MODEL_ENDPOINTS.results}/${taskId}`;
     // Results endpoint requires accept: */* for binary response
@@ -694,6 +749,13 @@ export class StabilityAPI {
   /**
    * Get user account credits balance.
    *
+   * **On Comfy this is always 0.** Comfy answers `/v1/user/balance` with fixed
+   * Stability-shaped JSON (`credits: 0`) so that SDKs which call it at startup
+   * keep working; it does not report the workspace's credits. Check those at
+   * platform.comfy.org. Kept for 1.x compatibility and for a `baseUrl` that
+   * does report a balance. See docs/DECISIONS.md #24.
+   *
+   * @deprecated Reports 0 on the default (Comfy) host.
    * @returns Balance information with credits property
    *
    * @example
@@ -723,6 +785,44 @@ export class StabilityAPI {
       logger.error(`Error fetching balance: ${apiError.message}`);
       throw apiError;
     }
+  }
+
+  // ==================== 3D Methods ====================
+
+  /**
+   * Stable Fast 3D: one image in, a textured 3D mesh (.glb) out, in seconds.
+   *
+   * @param image - Path to input image or URL (jpeg, png or webp; 4,096-4,194,304 pixels, every side at least 64)
+   * @param options - Stable Fast 3D options
+   * @returns The .glb bytes in `result.model`
+   *
+   * @example
+   * const result = await api.generateFast3D('/path/to/chair.png');
+   * await fs.writeFile('chair.glb', result.model);
+   * const hi = await api.generateFast3D('/path/to/chair.png', { texture_resolution: 2048, remesh: 'quad' });
+   */
+  async generateFast3D(image: string, options: Fast3DParams = {}): Promise<ModelResult> {
+    logger.info('Generating 3D model with Stable Fast 3D');
+
+    return await this._submitModel(THREED_ENDPOINTS['stable-fast-3d'], options, { image });
+  }
+
+  /**
+   * Stable Point Aware 3D (SPAR3D): one image in, a 3D mesh (.glb) out, with a
+   * point-cloud stage that predicts the object's unseen back better than
+   * Stable Fast 3D.
+   *
+   * @param image - Path to input image or URL (jpeg, png or webp; 4,096-4,194,304 pixels, every side at least 64)
+   * @param options - SPAR3D options
+   * @returns The .glb bytes in `result.model`
+   *
+   * @example
+   * const result = await api.generatePointAware3D('/path/to/statue.png', { target_type: 'face', target_count: 5000 });
+   */
+  async generatePointAware3D(image: string, options: PointAware3DParams = {}): Promise<ModelResult> {
+    logger.info('Generating 3D model with Stable Point Aware 3D');
+
+    return await this._submitModel(THREED_ENDPOINTS['stable-point-aware-3d'], options, { image });
   }
 
   // ==================== Edit Methods ====================
@@ -965,9 +1065,12 @@ export default StabilityAPI;
 export type {
   StabilityApiOptions,
   ImageResult,
+  ModelResult,
   TaskResult,
   CreditsResult,
   WaitResultOptions,
+  Fast3DParams,
+  PointAware3DParams,
   UltraParams,
   CoreParams,
   SD3Params,

@@ -8,6 +8,77 @@ parsers read the file as one document.
 
 ## [Unreleased]
 
+## [2.0.0] - unreleased
+
+Stability AI handed its image and 3D API to Comfy. On 2026-12-13 `api.stability.ai`
+answered `POST /v2beta/stable-image/generate/core` and `POST /v2beta/3d/stable-fast-3d`
+with `410 {"name":"endpoint_sunset","errors":["This endpoint has been retired."]}`, so
+**1.x no longer generates anything**. 2.0 moves to Comfy's Stability-compatible endpoint,
+which keeps Stability's paths and request bodies. Every method keeps its signature and
+options. What changes is the host, the key, and the balance call. See
+docs/DECISIONS.md #24.
+
+### Changed
+
+- **BREAKING: the default host is `https://stability.comfy.org`** (`BASE_URL`), was
+  `https://api.stability.ai`. `baseUrl` still overrides it.
+- **BREAKING: the key is a Comfy API key, read from `COMFY_API_KEY`.** A Stability key
+  (`sk-…`) gets `401` on Comfy. `STABILITY_API_KEY` is no longer read, not even as a
+  fallback. It holds a Stability credential, and 2.0 would otherwise send it to a third
+  party, where it authenticates nothing. When it is the only key set, the "key not
+  found" error says it is ignored and why. This applies to the constructor and to
+  `getStabilityApiKey` (name kept), and so to the CLI. `~/.stability/.env` is still
+  loaded by the CLI; put `COMFY_API_KEY` in it.
+- **BREAKING (semantics, same signature): `getBalance()` returns `{ credits: 0 }` on
+  Comfy.** Comfy's migration guide says `/v1/user/balance` answers fixed Stability-shaped
+  JSON so that SDKs which call it at startup keep working. It does not report the
+  workspace's credits. The method is kept and marked `@deprecated`. Nothing in the types
+  shows the change, which is why it is listed here.
+- **`sai credits` no longer calls the API.** It would always print 0, so it says where
+  to check the balance (platform.comfy.org, Settings → Billing) and exits 0.
+- The `401` message names a Comfy key and its key page, and says a Stability key does
+  not work. The `402` message points at Comfy workspace credits. Code that matched the
+  1.x message text (`'Check your API key'`) must match on `error.status` instead.
+- `npm run verify`, `prepublishOnly` and CI run a new `check:routes` (below).
+- Package description and keywords name Comfy and the 3D models.
+
+### Added
+
+- **Image-to-3D: `generateFast3D(image, options)` (Stable Fast 3D) and
+  `generatePointAware3D(image, options)` (Stable Point Aware 3D, SPAR3D).** Each
+  returns a `ModelResult` with the binary glTF in `result.model` (a Buffer). It also
+  carries `content_type`, and `finish_reason` / `seed` when the server sends them. The
+  CLI adds `sai 3d fast` and `sai 3d point-aware`, which save
+  `<output-dir>/<model>/<timestamp>_<input-name>.glb` with a metadata JSON. Fields
+  (from Stability's spec, which Comfy says it keeps): `texture_resolution`,
+  `foreground_ratio`, `remesh` on both; `vertex_count` on Stable Fast 3D; `target_type`,
+  `target_count`, `guidance_scale` and `seed` on SPAR3D. `foreground_ratio` has a
+  different range on each model (0.1-1 vs 1-2). See DECISIONS #25.
+- `THREED_ENDPOINTS`, `THREED_CONSTRAINTS`, `validate3DParams`, `get3DConstraints`,
+  `API_KEY_ENV`, `API_KEY_URL` and `missingKeyMessage` in `stability-ai-api/config`;
+  `isModelResult` and the `ModelResult`, `Fast3DParams`, `PointAware3DParams`,
+  `RemeshMode`, `ThreeDEndpointKey`, `ThreeDConstraint(s)` types.
+- A `.glb` response is recognised by its `model/*` content type or by the GLB magic
+  (`glTF`), as an image is recognised by its magic bytes. A 3D endpoint that answers with
+  anything else throws `StabilityResponseError`.
+- `scripts/check-comfy-routes.ts` (`npm run check:routes`): requests every wrapped path,
+  plus results polling and balance, with **no key**. Comfy routes before it
+  authenticates, so a served path answers 401 and an unserved one 404. Two decoy paths
+  must answer 404, so the check fails, not passes, if auth ever moves in front of
+  routing. Pointed at `api.stability.ai` it reports 20 of 23 FAIL (checked).
+- The spec-drift check covers the two 3D endpoints (19 endpoints), and its control seeds
+  two more drifts (a SPAR3D range, a Stable Fast 3D enum).
+
+### Known gaps
+
+- **Nothing in 2.0 has been run against the live Comfy API.** No Comfy key was
+  available while it was built. Everything above is checked against the docs, Stability's
+  spec and route probes only. Before release, run the live battery in DECISIONS #24
+  (one call per endpoint family, both 3D models included).
+- Comfy's two migration pages disagree on whether creative upscale, replace-background
+  (async) and `/v2beta/results/{id}` polling are supported. All three routes answer 401,
+  not 404 (route check), and the wrapper keeps them. The live battery decides.
+
 ## [1.0.1] - 2026-09-22
 
 ### Added
