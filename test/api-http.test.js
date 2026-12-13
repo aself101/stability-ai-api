@@ -127,6 +127,8 @@ describe('3D model responses', () => {
 
     expect(error).toBeInstanceOf(StabilityResponseError);
     expect(error.message).toContain('task task-3d-1');
+    // waitForResult accepts only images, so the hint must name getResult.
+    expect(error.message).toContain("api.getResult('task-3d-1')");
   });
 
   it('throws StabilityResponseError when a 3D endpoint answers with an image', async () => {
@@ -459,6 +461,26 @@ describe('waitForResult', () => {
 
     expect(error.status).toBe(400);
     expect(calls).toHaveLength(1);
+  });
+
+  it('says a 4xx poll failure will not complete (it used to suggest resuming it)', async () => {
+    stubFetch(() => jsonResponse(400, { errors: ['The request was rejected as invalid for this model.'] }));
+    const warn = vi.spyOn(api.logger, 'warn');
+
+    await api.waitForResult('t', opts).catch(e => e);
+
+    const lines = warn.mock.calls.map(c => String(c[0]));
+    expect(lines.some(l => l.includes('failed on the server (HTTP 400); it will not complete'))).toBe(true);
+    expect(lines.some(l => l.includes('may still complete'))).toBe(false);
+  });
+
+  it('keeps the resume hint when polling stops on a transient failure', async () => {
+    stubFetch(() => jsonResponse(503, {}));
+    const warn = vi.spyOn(api.logger, 'warn');
+
+    await api.waitForResult('t', { ...opts, maxRetries: 0 }).catch(e => e);
+
+    expect(warn.mock.calls.map(c => String(c[0])).some(l => l.includes('may still complete'))).toBe(true);
   });
 
   it('waits at least Retry-After before retrying a 429 (within the timeout)', async () => {

@@ -136,6 +136,7 @@ export class StabilityTimeoutError extends Error {
   }
 }
 
+/** Options for `request` / `requestJson`: method, headers, body (`json` or `form`), timeouts, redirect and size limits. */
 export interface RequestOptions {
   method?: 'GET' | 'POST';
   headers?: Record<string, string>;

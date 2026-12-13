@@ -78,14 +78,46 @@ docs/DECISIONS.md #24.
 - The spec-drift check covers the two 3D endpoints (19 endpoints), and its control seeds
   two more drifts (a SPAR3D range, a Stable Fast 3D enum).
 
+### Fixed
+
+- **`STABILITY_POLL_INTERVAL` and `STABILITY_TIMEOUT` now take effect in the CLI.**
+  `.env.example` has offered them since 0.x, but nothing called the functions that read
+  them, so creative upscale, replace-background and `sai result` always polled every
+  10 s for 300 s. A `--timeout` flag still wins. The library's defaults are unchanged.
+- After a `4xx` while polling, `waitForResult` warns that the task failed and will not
+  complete. It used to say the task "may still complete" and suggest resuming it. On
+  Comfy this is how an oversized creative-upscale input fails.
+- The CLI's catch-all errors no longer print an empty `ERROR -` line before the message.
+- `sai --examples`: the SD 3.5 entries are numbered, and four entries that added nothing
+  to `--help` (a second SD 3.5 model, output dir, debug logging, negative prompt) are gone.
+- `getBalance()` logs "Balance endpoint answered 0 credits (always 0 on Comfy)" instead of
+  "Account balance: 0 credits".
+
 ### Documentation
 
 - README restructured: each operation is documented once, in its own section, with the
-  endpoint table naming every method and CLI command. The per-method code examples, the
-  per-command CLI examples and the separate "Examples" section repeated it three more
-  times and were cut (`sai --examples` / `sai edit examples` / `sai control examples`
-  print worked examples). So were Stability's per-call price lists, in the README and in
-  CLI help, replaced by a link to Comfy's pricing. About 480 lines shorter.
+  endpoint table naming every method and CLI command. The per-method and per-command
+  example sections and the separate "Examples" section, which repeated them, were cut, and
+  so were Stability's per-call price lists (README and CLI help), replaced by a link to
+  Comfy's pricing. The consumer-validate review (tracker run #2) then found what the cut
+  broke, and the README was revised again:
+  - Edit and Control each have a CLI and a TypeScript example again; the CLI-flag names
+    that differ from the API's (`--search`, `--select`, the replace-bg flags) are tabled,
+    and `style-transfer`'s `--init-image` / `--style-image` are shown where `--image` was.
+  - Positional arguments are marked in every parameter list, and an image input is stated
+    to be a path or an `https://` URL.
+  - The Basic Setup and `loadEnvFiles` snippets run as written (every code block now
+    parses), and `baseUrl`, `--output-dir` and the `STABILITY_*` variables are documented.
+  - "Pre-flight validation catches invalid parameters" was true only of the CLI. The
+    README now says the library enforces cross-field rules and leaves ranges and enums to
+    the server unless you call the exported validators.
+  - The facts that cost money or fail a first call (workspace credits and `402`, no
+    `STABILITY_API_KEY`, no retry of billed submissions, the 1 MP upscale limit, billed
+    content-filtered output) are collected right after Quick Start.
+  - Repeated material (Overview bullets, Security Features, Installation, Response Types,
+    four contributor sections) was merged or cut, and the metadata `model` field is
+    described as the output folder's name, which it is.
+  - 1,578 lines in 1.0.1, 1,035 now.
 
 ### Verified live
 

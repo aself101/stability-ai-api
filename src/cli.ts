@@ -56,6 +56,7 @@ import {
   displayInput,
   saveImageResult,
   saveModelResult,
+  cliPollOptions,
   type ThreeDOptions,
   type GenerateOptions,
   type UpscaleOptions,
@@ -124,18 +125,12 @@ GENERATE COMMANDS
        --aspect-ratio "16:9" \\
        --seed 42
 
-5. Stable Diffusion 3.5 - Turbo for speed
-   $ sai generate sd3 \\
-       --prompt "modern minimalist logo design" \\
-       --model sd3.5-large-turbo \\
-       --aspect-ratio "1:1"
-
-   SD 3.5 Flash - cheapest and fastest (4 steps, cfg-scale 1)
+5. SD 3.5 Flash - cheapest and fastest (4 steps, cfg-scale 1)
    $ sai generate sd3 \\
        --prompt "watercolor fox in the snow" \\
        --model sd3.5-flash
 
-   SD 3.5 - Image-to-image (no --aspect-ratio: output keeps the input's shape)
+6. SD 3.5 - Image-to-image (no --aspect-ratio: output keeps the input's shape)
    $ sai generate sd3 \\
        --prompt "the same scene at golden hour" \\
        --image ./photo.jpg \\
@@ -143,7 +138,7 @@ GENERATE COMMANDS
        --cfg-scale 5 \\
        --style-preset photographic
 
-6. Batch generation - Multiple prompts
+7. Batch generation - Multiple prompts
    $ sai generate core \\
        --prompt "a red sports car" \\
        --prompt "a blue vintage car" \\
@@ -152,25 +147,25 @@ GENERATE COMMANDS
 
 UPSCALE COMMANDS
 
-7. Fast Upscale - Quick 4x upscaling
+8. Fast Upscale - Quick 4x upscaling
    $ sai upscale fast \\
        --image ./low_res.jpg \\
        --output-format png
 
-8. Conservative Upscale - Minimal alteration, high quality
+9. Conservative Upscale - Minimal alteration, high quality
    $ sai upscale conservative \\
        --image ./photo.jpg \\
        --prompt "enhance details and sharpness" \\
        --output-format png
 
-9. Creative Upscale - Reimagining with creativity control
+10. Creative Upscale - Reimagining with creativity control
    $ sai upscale creative \\
        --image ./sketch.jpg \\
        --prompt "photorealistic rendering" \\
        --creativity 0.35 \\
        --output-format png
 
-10. Creative Upscale - Maximum creativity
+11. Creative Upscale - Maximum creativity
     $ sai upscale creative \\
         --image ./lowres_art.jpg \\
         --prompt "vibrant colors, enhanced details" \\
@@ -179,62 +174,45 @@ UPSCALE COMMANDS
 
 CONTROL COMMANDS
 
-11. Control Sketch - Convert sketch to image
+12. Control Sketch - Convert sketch to image
     $ sai control sketch \\
         --image ./sketch.png \\
         --prompt "medieval castle on a hill"
 
-12. Control Structure - Preserve structure, change content
+13. Control Structure - Preserve structure, change content
     $ sai control structure \\
         --image ./statue.jpg \\
         --prompt "garden shrub in english garden"
 
-13. Control Style - Apply style to new content
+14. Control Style - Apply style to new content
     $ sai control style \\
         --image ./art-reference.png \\
         --prompt "portrait of a chicken" \\
         --fidelity 0.7
 
-14. Control Style Transfer - Apply style between images
+15. Control Style Transfer - Apply style between images
     $ sai control style-transfer \\
         --init-image ./photo.png \\
         --style-image ./painting.jpg
 
 ADVANCED OPTIONS
 
-15. Custom output directory
-    $ sai generate ultra \\
-        --prompt "logo design" \\
-        --output-dir ./my-generations \\
-        --aspect-ratio "1:1"
-
-16. Debug logging
-    $ sai generate core \\
-        --prompt "test image" \\
-        --log-level debug
-
-17. Negative prompts
-    $ sai generate sd3 \\
-        --prompt "beautiful landscape" \\
-        --negative-prompt "people, cars, buildings" \\
-        --aspect-ratio "21:9"
-
 3D MODELS (image in, .glb out)
 
-18. Stable Fast 3D
+16. Stable Fast 3D
     $ sai 3d fast --image ./chair.png
 
-19. Stable Fast 3D, high-res texture, quad remesh
+17. Stable Fast 3D, high-res texture, quad remesh
     $ sai 3d fast --image ./chair.png \\
         --texture-resolution 2048 --remesh quad
 
-20. Stable Point Aware 3D, capped at 5000 faces
+18. Stable Point Aware 3D, capped at 5000 faces
     $ sai 3d point-aware --image ./statue.png \\
         --target-type face --target-count 5000
 
 UTILITY COMMANDS
 
-21. Where to check credits (Comfy does not report them through this API)
+19. Where to check credits (Comfy does not report them through this API)
     $ sai credits
 
 AUTHENTICATION OPTIONS:
@@ -437,7 +415,7 @@ program
 program
   .command('result <taskId>')
   .description('Resume polling an async task (creative upscale, replace-background) and save its image')
-  .option('--timeout <seconds>', 'How long to keep polling (default 300)', parseFloatOption)
+  .option('--timeout <seconds>', 'How long to keep polling (default STABILITY_TIMEOUT, else 300)', parseFloatOption)
   .action(async (taskId: string, options: { timeout?: number }, command: Command) => {
     await handleResultCommand(taskId, options, command.optsWithGlobals() as GlobalOptions);
   });
@@ -781,7 +759,7 @@ async function handleGenerateCommand(model: string, options: GenerateOptions, gl
 
   } catch (error) {
     const err = toError(error);
-    logger.error(`\n✗ Error: ${err.message}`);
+    logger.error(`✗ Error: ${err.message}`);
     process.exit(1);
   }
 }
@@ -842,7 +820,7 @@ async function handleUpscaleCommand(model: string, options: UpscaleOptions, glob
         } else if (model === 'upscale-conservative') {
           result = await api.upscaleConservative(options.image, params);
         } else if (model === 'upscale-creative') {
-          const upscaled = await api.upscaleCreative(options.image, { ...params, poll: { showSpinner: true } });
+          const upscaled = await api.upscaleCreative(options.image, { ...params, poll: cliPollOptions() });
           if (!isImageResult(upscaled)) {
             throw new Error(`Creative upscale returned task ${upscaled.id} without an image`);
           }
@@ -881,7 +859,7 @@ async function handleUpscaleCommand(model: string, options: UpscaleOptions, glob
 
   } catch (error) {
     const err = toError(error);
-    logger.error(`\n✗ Error: ${err.message}`);
+    logger.error(`✗ Error: ${err.message}`);
     process.exit(1);
   }
 }
@@ -945,7 +923,7 @@ async function handle3DCommand(model: string, options: ThreeDOptions, globalOpti
     logger.info('✓ 3D generation complete!');
     logger.info('='.repeat(60));
   } catch (error) {
-    logger.error(`\n✗ Error: ${toError(error).message}`);
+    logger.error(`✗ Error: ${toError(error).message}`);
     process.exit(1);
   }
 }
@@ -959,7 +937,7 @@ async function handleResultCommand(taskId: string, options: { timeout?: number }
   try {
     setLogLevel(globalOptions.logLevel);
     const api = new StabilityAPI(getStabilityApiKey(globalOptions.apiKey || null), undefined, globalOptions.logLevel);
-    const result = await api.waitForResult(taskId, { showSpinner: true, timeout: options.timeout });
+    const result = await api.waitForResult(taskId, cliPollOptions(options.timeout));
     await saveImageResult(result, `task-${taskId}`, 'results', { task_id: taskId }, globalOptions.outputDir);
     logger.info(`✓ Task ${taskId} complete`);
   } catch (error) {
@@ -1039,7 +1017,7 @@ async function handleEditCommand(operation: string, options: EditOptions, global
             result = await api.removeBackground(options.image, params);
             break;
           case 'replace-background-and-relight':
-            const relit = await api.replaceBackgroundAndRelight(options.image, { ...params, poll: { showSpinner: true } });
+            const relit = await api.replaceBackgroundAndRelight(options.image, { ...params, poll: cliPollOptions() });
             if (!isImageResult(relit)) {
               throw new Error(`Replace background returned task ${relit.id} without an image`);
             }
@@ -1080,7 +1058,7 @@ async function handleEditCommand(operation: string, options: EditOptions, global
 
   } catch (error) {
     const err = toError(error);
-    logger.error(`\n✗ Error: ${err.message}`);
+    logger.error(`✗ Error: ${err.message}`);
     process.exit(1);
   }
 }
@@ -1276,7 +1254,7 @@ async function handleControlCommand(operation: string, options: ControlOptions, 
 
   } catch (error) {
     const err = toError(error);
-    logger.error(`\n✗ Error: ${err.message}`);
+    logger.error(`✗ Error: ${err.message}`);
     process.exit(1);
   }
 }

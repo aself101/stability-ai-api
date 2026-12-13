@@ -60,18 +60,22 @@ export type ThreeDEndpointKey =
   | 'stable-fast-3d'
   | 'stable-point-aware-3d';
 
+/** 3D model key → API path (`THREED_ENDPOINTS`). */
 export type ThreeDEndpoints = {
   [K in ThreeDEndpointKey]: string;
 };
 
+/** Generate/upscale model key (and `results`) → API path (`MODEL_ENDPOINTS`). */
 export type ModelEndpoints = {
   [K in ModelEndpointKey]: string;
 };
 
+/** Edit operation → API path (`EDIT_ENDPOINTS`). */
 export type EditEndpoints = {
   [K in EditEndpointKey]: string;
 };
 
+/** Control operation → API path (`CONTROL_ENDPOINTS`). */
 export type ControlEndpoints = {
   [K in ControlEndpointKey]: string;
 };
@@ -589,7 +593,7 @@ export interface TaskResult {
  * User credits information.
  */
 export interface CreditsResult {
-  /** Credits remaining */
+  /** The `credits` field of the balance response. On Comfy it is always 0, not a balance. */
   credits: number;
 }
 

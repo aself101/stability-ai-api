@@ -12,7 +12,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawnSync } from 'child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { createRequire } from 'module';
@@ -77,5 +77,17 @@ describe('sai CLI (2.0 paths)', () => {
     const r = sai('3d', 'fast', '-i', 'in.png');
     expect(r.code).toBe(1);
     expect(r.out).toContain('COMFY_API_KEY not found');
+  });
+});
+
+describe('cli.ts polls with cliPollOptions (STABILITY_POLL_INTERVAL / STABILITY_TIMEOUT)', () => {
+  // Polling needs the network, so the smoke tests cannot reach it; this pins
+  // the wiring instead. Each async command must take its poll options from the
+  // helper, or the env overrides go back to doing nothing.
+  const src = readFileSync(CLI, 'utf8');
+  it('every async call site uses the helper', () => {
+    expect(src.match(/cliPollOptions\(/g) ?? []).toHaveLength(3);
+    expect(src).not.toMatch(/poll:\s*\{\s*showSpinner/);
+    expect(src).not.toMatch(/waitForResult\([^)]*\{\s*showSpinner/);
   });
 });

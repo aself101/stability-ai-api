@@ -502,7 +502,9 @@ export class StabilityAPI {
     if (isModelResult(result)) return result;
     // The 3D endpoints are synchronous per the spec. If one ever queues the
     // job, name the task id in the message so a billed result can be recovered.
-    const taskNote = isTaskResult(result) ? ` (the server returned task ${result.id}; it may still complete)` : '';
+    // waitForResult and `sai result` accept only images, so point at getResult,
+    // whose union includes ModelResult (wittgenstein-analyst, 2026-12-13).
+    const taskNote = isTaskResult(result) ? ` (the server returned task ${result.id}; it may still complete — fetch it with api.getResult('${result.id}'))` : '';
     throw new StabilityResponseError(`Expected a .glb model from ${path}${taskNote}`, result);
   }
 
@@ -535,7 +537,7 @@ export class StabilityAPI {
    *
    * @param taskId - Task ID from async operation
    * @param options - Polling options
-   * @returns Task result with image
+   * @returns The finished image (an `ImageResult`; not the `TaskResult` handle)
    */
   async waitForResult(taskId: string, {
     pollInterval = DEFAULT_POLL_INTERVAL,
@@ -609,7 +611,15 @@ export class StabilityAPI {
           // maxRetries in a row, waiting at least as long as Retry-After asks.
           if (!isTransientError(error) || ++consecutiveFailures > maxRetries) {
             // The paid task may still complete server-side; say how to get it back.
-            logger.warn(`Stopped polling task ${taskId}; it may still complete. Resume with waitForResult('${taskId}') or \`sai result ${taskId}\`.`);
+            // A 4xx from the results endpoint is the task's own failure (Comfy
+            // reports an invalid input here, after accepting the submit), or an
+            // unknown/expired id: either way it will not complete, and the
+            // "resume" hint used to say it might (live battery 2026-12-13, finding 1).
+            if (error instanceof StabilityHttpError && error.status >= 400 && error.status < 500) {
+              logger.warn(`Task ${taskId} failed on the server (HTTP ${error.status}); it will not complete.`);
+            } else {
+              logger.warn(`Stopped polling task ${taskId}; it may still complete. Resume with waitForResult('${taskId}') or \`sai result ${taskId}\`.`);
+            }
             throw error;
           }
           const retryAfter = error instanceof StabilityHttpError ? error.retryAfter : undefined;
@@ -645,7 +655,7 @@ export class StabilityAPI {
    * Get result for a specific task ID.
    *
    * @param taskId - Task ID
-   * @returns Task result
+   * @returns The image when finished, the `{ id, status }` handle while in progress, or the raw JSON body
    */
   async getResult(taskId: string): Promise<ImageResult | ModelResult | TaskResult | Record<string, unknown>> {
     return (await this._fetchResult(taskId, API_TIMEOUT_MS)).result;
@@ -797,7 +807,8 @@ export class StabilityAPI {
       if (!isCreditsResult(data)) {
         throw new StabilityResponseError('Balance response has no numeric credits', data);
       }
-      logger.info(`Account balance: ${data.credits} credits`);
+      // Not "Account balance": on the default (Comfy) host this is a fixed 0.
+      logger.info(`Balance endpoint answered ${data.credits} credits (always 0 on Comfy)`);
       return data;
     } catch (error) {
       const apiError = this._toApiError(error);

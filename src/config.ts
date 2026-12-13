@@ -112,7 +112,7 @@ export const MODEL_ENDPOINTS: ModelEndpoints = {
  *
  * Payload builders go through `StabilityAPI._submit`, which reads ONLY the
  * fields listed here (undefined values are skipped: the server's default applies).
- * `scripts/check-spec-drift.ts` requires each entry to equal the live OpenAPI
+ * `scripts/check-spec-drift.ts` requires each entry to equal Stability's published OpenAPI
  * request schema's property set exactly, so a field the API adds or drops fails
  * CI rather than going unnoticed. Mirrors bfl-api's MODEL_FIELDS (its DECISIONS
  * #2 and #6).
@@ -235,7 +235,8 @@ export const EDIT_ENDPOINTS: EditEndpoints = {
 
 /**
  * Value constraints per edit operation, enforced by `validateEditParams`.
- * Ranges and enums are checked against the live spec by `npm run check:spec`.
+ * Ranges and enums are checked against Stability's published spec by `npm run check:spec`
+ * (Comfy publishes none and says it keeps Stability's request bodies; DECISIONS #3, #24).
  */
 export const EDIT_CONSTRAINTS: EditConstraints = {
   'erase': {

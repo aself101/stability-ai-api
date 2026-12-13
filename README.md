@@ -4,8 +4,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/stability-ai-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-637%20passing-brightgreen)](test/)
-[![Coverage](https://img.shields.io/badge/coverage-94.3%25-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-643%20passing-brightgreen)](test/)
+[![Coverage](https://img.shields.io/badge/coverage-94.9%25-brightgreen)](test/)
 
 A TypeScript/Node.js wrapper for Stability AI's image and 3D models — Stable Diffusion 3.5, Stable Image Ultra and Core, upscaling, editing, control, Stable Fast 3D and Stable Point Aware 3D — with a command-line interface.
 
@@ -19,16 +19,15 @@ A TypeScript/Node.js wrapper for Stability AI's image and 3D models — Stable D
 > workspace, and set `COMFY_API_KEY`. See [Comfy's migration guide](https://docs.comfy.org/development/comfy-router/stability-migration)
 > and the [CHANGELOG](CHANGELOG.md).
 
-This service follows the data-collection architecture pattern with organized data storage, automatic polling for async operations, retry logic, comprehensive logging, and CLI orchestration.
-
 ## Quick Start
 
 Requires **Node.js 22 or later** (native `fetch`, `FormData` and `Blob`).
 
-### CLI Usage
+### CLI
 ```bash
-# Install globally
+# Install globally, and check
 npm install -g stability-ai-api
+sai --version
 
 # Set your Comfy API key (https://platform.comfy.org/profile/api-keys)
 export COMFY_API_KEY="your-api-key"
@@ -47,11 +46,11 @@ sai 3d fast --image ./chair.png
 
 [![asciicast](https://asciinema.org/a/03JPG9PhL5GGopR6yhaMCpmmu.svg)](https://asciinema.org/a/03JPG9PhL5GGopR6yhaMCpmmu)
 
-### Programmatic Usage
+### Library
 ```typescript
 import { StabilityAPI } from 'stability-ai-api';
 
-const api = new StabilityAPI();
+const api = new StabilityAPI();   // key from COMFY_API_KEY
 
 // Generate an image with Stable Image Ultra
 const result = await api.generateUltra({
@@ -64,42 +63,56 @@ import { writeFile } from 'fs/promises';
 await writeFile('landscape.png', result.image);
 ```
 
-Full TypeScript support with exported types for all parameters and responses.
+### Before your first paid call
+
+- **Credits live in a Comfy workspace.** Add them to the workspace that owns the key, or
+  calls fail with `402`. Comfy does not report the balance through this API; check it at
+  [platform.comfy.org](https://platform.comfy.org) (Settings → Billing).
+- **`STABILITY_API_KEY` is never read.** Set `COMFY_API_KEY`; a Stability key gets `401`.
+- **Submissions are never retried,** because each is billed. A call that times out after
+  180 s with no data may still have completed, and been billed, on the server.
+- **Creative and fast upscale take at most 1,048,576 pixels.** On Comfy an oversized
+  creative upscale is accepted, then fails at the first poll.
+- **A content-filtered output is still billed.** It comes back with
+  `finish_reason: 'CONTENT_FILTERED'`; the CLI saves it and exits with code 3.
 
 ## Table of Contents
 
+- [Quick Start](#quick-start)
 - [Overview](#overview)
 - [Models](#models)
 - [Edit Operations](#edit-operations)
 - [Control Operations](#control-operations)
 - [3D Models](#3d-models)
 - [Authentication Setup](#authentication-setup)
-- [Installation](#installation)
 - [TypeScript Support](#typescript-support)
 - [Programmatic Usage](#programmatic-usage)
 - [CLI Usage](#cli-usage)
 - [Data Organization](#data-organization)
 - [Security Features](#security-features)
-- [Testing](#testing)
 - [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [Related Packages](#related-packages)
+- [License](#license)
 
 ## Overview
 
-Stability AI's models are served by Comfy's Stability-compatible endpoint (`https://stability.comfy.org`) since 2.0. This Node.js service implements:
+Since 2.0 the requests go to Comfy's Stability-compatible endpoint (`https://stability.comfy.org`).
 
-- **19 Endpoints** - 3 Generate + 3 Upscale + 7 Edit + 4 Control + 2 image-to-3D operations
-- **Production Security** - API key redaction, error sanitization, HTTPS enforcement, SSRF checks on image URLs (every DNS answer and every redirect hop; one known gap — see SSRF Protection)
-- **DoS Prevention** - Request timeouts (180 s time-to-first-byte for API calls, 60 s idle for downloads), file size limits (50MB), redirect limits
-- **Parameter Validation** - Pre-flight validation catches invalid parameters before API calls
-- **API Key Authentication** - Multiple configuration methods with secure handling
-- **Auto-polling** - Async operations are polled to completion (a progress spinner in the CLI; opt-in for library use)
-- **Batch Processing** - Generate multiple images sequentially from multiple prompts
-- **Retry Logic** - Transient error handling with smart retry
-- **Image Input Support** - Convert local files to Buffers with validation
-- **Organized Storage** - Structured directories with timestamped files and metadata
-- **CLI Orchestration** - Command-line tool with subcommands for generation and upscaling
-- **Full TypeScript Support** - Complete type definitions for all API methods, parameters, and responses
-- **Comprehensive Testing** - 637 tests (line coverage 94.3% when measured at 1.0.1, 2026-09-22; not re-measured for 2.0), no network access beyond local test servers; CI also runs a spec-drift check against Stability's published spec and a route check that Comfy still serves every wrapped path
+- **19 endpoints:** 3 generate, 3 upscale, 7 edit, 4 control, 2 image-to-3D (table below).
+- **Validation:** the CLI runs the exported validators (`validateModelParams`,
+  `validateEditParams`, `validateControlParams`, `validate3DParams`) before every request.
+  The library enforces only cross-field rules (image with strength, SD 3.5's text-only
+  `aspect_ratio`, required prompts and backgrounds) and leaves ranges and enums to the
+  server, which answers `400` with its own list. Call a validator yourself to check first.
+- **Async:** creative upscale and replace-background are polled to the finished image.
+  Transient poll failures are retried; submissions never are.
+- **Limits:** 180 s without data for API calls, 256 MB per response; image downloads 60 s
+  idle, 50 MB, 5 redirects.
+- **Security:** keys redacted in logs, HTTPS only, SSRF checks on every image URL
+  ([Security Features](#security-features)).
+- **Tests:** 643 tests (94.9% line coverage, 2026-12-13) with no network access. CI also checks request shapes against
+  Stability's published spec and that Comfy still serves every route.
 
 ### Endpoint Summary
 
@@ -130,7 +143,12 @@ Stability AI's models are served by Comfy's Stability-compatible endpoint (`http
 | Stable Fast 3D | `sai 3d fast` | `generateFast3D(image, options)` | Sync | Image to textured mesh (.glb) in seconds |
 | Stable Point Aware 3D | `sai 3d point-aware` | `generatePointAware3D(image, options)` | Sync | SPAR3D: better unseen-side detail, mesh-size targets |
 
-**Note:** All API methods use `snake_case` parameters to match the Stability AI HTTP API (e.g., `aspect_ratio`, `output_format`, `style_preset`).
+**Arguments.** The input image and any required prompts are **positional arguments**, in
+the order the signatures above show; everything else goes in the options object, under
+the API's `snake_case` names (`aspect_ratio`, `output_format`, `style_preset`). The
+parameter lists below mark positional ones *(arg 1)*, *(arg 2)*, and so on. Generate
+methods are the exception: their image goes in the options object. An image input is a
+local file path or an `https://` URL (downloaded with the SSRF checks under Security).
 
 ## Models
 
@@ -192,7 +210,7 @@ before it is sent.
 **Best for:** Quick upscales, batch processing
 
 **Parameters:**
-- `image` - Input image to upscale (required; at most 1,048,576 pixels; use Conservative for larger)
+- `image` *(arg 1)* - Input image to upscale (required; at most 1,048,576 pixels; use Conservative for larger)
 - `output_format` - Output format (jpeg, png, webp)
 
 ### Upscale Conservative
@@ -201,7 +219,7 @@ before it is sent.
 **Best for:** Preserving original details, minimal changes
 
 **Parameters:**
-- `image` - Input image to upscale (required)
+- `image` *(arg 1)* - Input image to upscale (required)
 - `prompt` - Guidance for upscaling (**required** by the API)
 - `negative_prompt` - What to avoid
 - `creativity` - How much detail may be invented (0.2-0.5, server default 0.35)
@@ -214,7 +232,7 @@ before it is sent.
 **Best for:** Enhancing and reimagining images, artistic upscales
 
 **Parameters:**
-- `image` - Input image to upscale (required; at most 1,048,576 pixels). On Comfy an
+- `image` *(arg 1)* - Input image to upscale (required; at most 1,048,576 pixels). On Comfy an
   oversized image is **accepted at submit and fails at the first poll** with `400 "The
   request was rejected as invalid for this model."`; Stability rejected it up front
   (observed 2026-12-13). Check the size before submitting.
@@ -227,7 +245,31 @@ before it is sent.
 
 ## Edit Operations
 
-7 powerful image editing operations for professional image manipulation.
+```bash
+sai edit search-replace --image ./street.png --prompt "a vintage motorcycle" --search "bicycle"
+sai edit replace-bg --image ./portrait.png --background-prompt "sunset beach" --light-direction right
+```
+
+```typescript
+const swapped = await api.searchAndReplace('./street.png', 'a vintage motorcycle', 'bicycle');
+const relit = await api.replaceBackgroundAndRelight('./portrait.png', {   // async: polls to the image
+  background_prompt: 'sunset beach',
+  light_source_direction: 'right',
+});
+```
+
+Most CLI flags are the API name in kebab case (`grow_mask` → `--grow-mask`). These are not:
+
+| API parameter | CLI flag |
+|---|---|
+| `search_prompt` | `--search` |
+| `select_prompt` | `--select` |
+| `subject_image` (replace-bg) | `--image` |
+| `preserve_original_subject` | `--preserve-subject` |
+| `original_background_depth` | `--background-depth` |
+| `keep_original_background` | `--keep-original-bg` |
+| `light_source_direction` | `--light-direction` |
+| `light_source_strength` | `--light-strength` |
 
 ### Erase
 Remove unwanted objects from images using masks.
@@ -235,7 +277,7 @@ Remove unwanted objects from images using masks.
 **Best for:** Removing blemishes, items, or unwanted elements
 
 **Parameters:**
-- `image` - Input image (required)
+- `image` *(arg 1)* - Input image (required)
 - `mask` - Mask image where white = erase (optional, uses alpha channel if omitted)
 - `grow_mask` - Pixels to expand mask (0-20, default: 5)
 - `seed` - Random seed (0 to 4,294,967,294)
@@ -247,8 +289,8 @@ Fill or replace masked areas with prompt-guided content.
 **Best for:** Replacing objects, filling gaps, adding elements
 
 **Parameters:**
-- `image` - Input image (required)
-- `prompt` - What to generate in masked area (required)
+- `image` *(arg 1)* - Input image (required)
+- `prompt` *(arg 2)* - What to generate in masked area (required)
 - `mask` - Mask image where white = inpaint (optional)
 - `negative_prompt` - What NOT to generate
 - `grow_mask` - Pixels to expand mask (0-100, default: 5)
@@ -262,7 +304,7 @@ Extend image boundaries in any direction.
 **Best for:** Expanding compositions, adding context
 
 **Parameters:**
-- `image` - Input image (required)
+- `image` *(arg 1)* - Input image (required)
 - `left`, `right`, `up`, `down` - Pixels to extend (0-2000 each)
 - `creativity` - How creative the outpainting (0-1, default: 0.5)
 - `prompt` - What to generate in extended areas
@@ -276,9 +318,9 @@ Automatically detect and replace objects using text prompts (no manual masking).
 **Best for:** Object replacement without manual mask creation
 
 **Parameters:**
-- `image` - Input image (required)
-- `prompt` - What to replace with (required)
-- `search_prompt` - What to find/replace (required)
+- `image` *(arg 1)* - Input image (required)
+- `prompt` *(arg 2)* - What to replace with (required)
+- `search_prompt` *(arg 3)* - What to find/replace (required; CLI `--search`)
 - `negative_prompt` - What NOT to generate
 - `grow_mask` - Pixels to expand auto-detected mask (0-20, default: 3)
 - `style_preset` - Style preset
@@ -291,9 +333,9 @@ Automatically detect and recolor objects using text prompts (no manual masking).
 **Best for:** Color changes without manual mask creation
 
 **Parameters:**
-- `image` - Input image (required)
-- `prompt` - Desired color/appearance (required)
-- `select_prompt` - What to find/recolor (required)
+- `image` *(arg 1)* - Input image (required)
+- `prompt` *(arg 2)* - Desired color/appearance (required)
+- `select_prompt` *(arg 3)* - What to find/recolor (required; CLI `--select`)
 - `negative_prompt` - What NOT to generate
 - `grow_mask` - Pixels to expand auto-detected mask (0-20, default: 3)
 - `style_preset` - Style preset
@@ -306,7 +348,7 @@ Automatically segment and remove background, returning transparent image.
 **Best for:** Product photos, portraits, creating cutouts
 
 **Parameters:**
-- `image` - Input image (required)
+- `image` *(arg 1)* - Input image (required)
 - `output_format` - Output format (**png or webp only** - no jpeg due to transparency)
 
 **Note:** Maximum 4,194,304 pixels (stricter than other operations)
@@ -317,7 +359,7 @@ Replace background with AI-generated imagery and adjust lighting (asynchronous).
 **Best for:** Studio-quality background replacement, lighting adjustments
 
 **Parameters:**
-- `subject_image` - Input image with subject to keep (required)
+- `subject_image` *(arg 1)* - Input image with subject to keep (required; CLI `--image`)
 - `background_prompt` - Description of desired background (required if no reference)
 - `background_reference` - Reference image for background style
 - `foreground_prompt` - Description of subject (prevents background bleeding)
@@ -338,7 +380,15 @@ Available presets: enhance, anime, photographic, digital-art, comic-book, fantas
 
 ## Control Operations
 
-4 control operations for guided image generation with structure, style, and sketch inputs.
+```bash
+sai control sketch --image ./sketch.png --prompt "a medieval castle on a hill"
+sai control style-transfer --init-image ./photo.png --style-image ./oil-painting.jpg
+```
+
+```typescript
+const castle = await api.controlSketch('./sketch.png', 'a medieval castle on a hill', { control_strength: 0.8 });
+const restyled = await api.controlStyleTransfer('./photo.png', './oil-painting.jpg', { style_strength: 0.8 });
+```
 
 ### Control: Sketch
 Convert rough sketches into refined images with precise control over the generation process.
@@ -346,8 +396,8 @@ Convert rough sketches into refined images with precise control over the generat
 **Best for:** Creating detailed images from simple sketches or line art
 
 **Parameters:**
-- `image` - Input sketch image (required)
-- `prompt` - What to generate from the sketch (required)
+- `image` *(arg 1)* - Input sketch image (required)
+- `prompt` *(arg 2)* - What to generate from the sketch (required)
 - `control_strength` - Influence of sketch on generation (0-1, default: 0.7)
 - `negative_prompt` - What NOT to generate
 - `seed` - Random seed (0 to 4,294,967,294)
@@ -360,8 +410,8 @@ Generate images while preserving the structure and composition of an input image
 **Best for:** Transforming images while maintaining layout and composition
 
 **Parameters:**
-- `image` - Input structure reference image (required)
-- `prompt` - What to generate (required)
+- `image` *(arg 1)* - Input structure reference image (required)
+- `prompt` *(arg 2)* - What to generate (required)
 - `control_strength` - Influence of structure on generation (0-1, default: 0.7)
 - `negative_prompt` - What NOT to generate
 - `seed` - Random seed (0 to 4,294,967,294)
@@ -374,8 +424,8 @@ Generate content guided by the style of a reference image.
 **Best for:** Creating images that match the artistic style of a reference
 
 **Parameters:**
-- `image` - Style reference image (required)
-- `prompt` - What to generate with that style (required)
+- `image` *(arg 1)* - Style reference image (required)
+- `prompt` *(arg 2)* - What to generate with that style (required)
 - `fidelity` - How closely output resembles input style (0-1, default: 0.5)
 - `negative_prompt` - What NOT to generate
 - `seed` - Random seed (0 to 4,294,967,294)
@@ -388,8 +438,8 @@ Transfer the artistic style from one image to another image.
 **Best for:** Applying artistic styles to existing photos or images
 
 **Parameters:**
-- `init_image` - Image to apply style to (required)
-- `style_image` - Style reference image (required)
+- `init_image` *(arg 1)* - Image to apply style to (required; CLI `--init-image`)
+- `style_image` *(arg 2)* - Style reference image (required; CLI `--style-image`)
 - `prompt` - Optional guidance for the transfer
 - `negative_prompt` - What NOT to generate
 - `style_strength` - Intensity of style transfer (0-1)
@@ -403,8 +453,10 @@ Transfer the artistic style from one image to another image.
 Two image-to-3D models. Each takes one image (jpeg, png or webp; 4,096 to 4,194,304
 pixels, every side at least 64) and returns a binary glTF (`.glb`): mesh, textures and
 materials in one file, which opens in Blender, three.js, `<model-viewer>` and most
-engines. Both are synchronous. The result's bytes are in `result.model`. The CLI saves
-them under `<output-dir>/<model>/` with a metadata JSON beside them.
+engines. Both are synchronous. The result's bytes are in `result.model`; Comfy sends no
+`seed` or `finish-reason` header with them (observed 2026-12-13), so those fields are
+absent. The CLI saves `<output-dir>/<model>/<timestamp>_<input-name>.glb` with a metadata
+JSON beside it.
 
 Every option is optional; an unset one is not sent, so the server default (in brackets)
 applies.
@@ -475,7 +527,9 @@ it never reads `.env` files on its own; call `loadEnvFiles()` from
 `stability-ai-api/config` if you want the CLI's behaviour:
 
 ```typescript
+import { StabilityAPI } from 'stability-ai-api';
 import { loadEnvFiles } from 'stability-ai-api/config';
+
 loadEnvFiles();                       // ./.env, then ~/.stability/.env (existing env wins)
 const api = new StabilityAPI();       // now sees COMFY_API_KEY from those files
 ```
@@ -484,57 +538,13 @@ const api = new StabilityAPI();       // now sees COMFY_API_KEY from those files
 credential, and sending it to Comfy would disclose it to a third party without
 authenticating anything. If it is the only key set, the "key not found" error says so.
 
-#### Option 1: CLI Flag (Highest Priority)
+For the CLI, in priority order:
+
 ```bash
-sai generate ultra --api-key "your-api-key" --prompt "test"
-```
-
-#### Option 2: Environment Variable
-```bash
-export COMFY_API_KEY="your-api-key"
-sai generate ultra --prompt "test"
-```
-
-#### Option 3: Local .env File
-```bash
-echo "COMFY_API_KEY=your-api-key" > .env
-sai generate ultra --prompt "test"
-```
-
-#### Option 4: Global Configuration
-```bash
-mkdir -p ~/.stability
-echo "COMFY_API_KEY=your-api-key" > ~/.stability/.env
-sai generate ultra --prompt "test"
-```
-
-## Installation
-
-Requires **Node.js 22 or later** (native `fetch`, `FormData` and `Blob`; since 1.0 there
-is no HTTP-client dependency).
-
-### Global Installation (Recommended)
-```bash
-# Install globally from npm
-npm install -g stability-ai-api
-
-# Verify installation
-sai --version
-```
-
-### Local Development
-```bash
-# Clone or navigate to the repository
-cd stability-ai-api
-
-# Install dependencies
-npm install
-
-# Run the unit tests
-npm test
-
-# Everything CI runs: build, spec-drift control, drift check against the live API spec, Comfy route check, tests
-npm run verify
+sai --api-key "your-api-key" generate ultra --prompt "test"      # 1. flag
+export COMFY_API_KEY="your-api-key"                              # 2. environment
+echo "COMFY_API_KEY=your-api-key" > .env                         # 3. ./.env
+mkdir -p ~/.stability && echo "COMFY_API_KEY=your-api-key" > ~/.stability/.env   # 4. global
 ```
 
 ## TypeScript Support
@@ -577,7 +587,8 @@ import type {
 Parameter types check field names and value types at compile time. Enumerated
 values (`aspect_ratio`, `output_format`, `style_preset`, `model`) are typed as
 `string` and checked at runtime by `validateModelParams` / `validateEditParams` /
-`validateControlParams` (below), which the CLI runs before every request.
+`validateControlParams` / `validate3DParams` (below), which the CLI runs before every
+request and the library does not.
 
 ```typescript
 const result = await api.generateUltra({
@@ -596,7 +607,7 @@ Two more entry points expose the tables and helpers the client and CLI are built
 
 | Export | What it is |
 |---|---|
-| `ENDPOINT_FIELDS` | Every text and file field each of the 19 endpoints accepts, keyed by path. The single source of what the client sends; checked against the live spec by `npm run check:spec` |
+| `ENDPOINT_FIELDS` | Every text and file field each of the 19 endpoints accepts, keyed by path. The single source of what the client sends; checked against Stability's published spec by `npm run check:spec` (Comfy publishes none, and says it keeps Stability's request bodies) |
 | `MODEL_ENDPOINTS`, `EDIT_ENDPOINTS`, `CONTROL_ENDPOINTS`, `THREED_ENDPOINTS` | Endpoint paths by name |
 | `MODEL_CONSTRAINTS`, `EDIT_CONSTRAINTS`, `CONTROL_CONSTRAINTS`, `THREED_CONSTRAINTS` | Ranges and enums per operation (`getModelConstraints` / `getEditConstraints` / `getControlConstraints` / `get3DConstraints` look one up) |
 | `ASPECT_RATIOS`, `OUTPUT_FORMATS`, `STYLE_PRESETS` | Accepted enum values |
@@ -604,7 +615,8 @@ Two more entry points expose the tables and helpers the client and CLI are built
 | `imageToImageErrors` | The Ultra/SD 3.5 image + strength + aspect-ratio rules |
 | `getStabilityApiKey`, `validateApiKeyFormat`, `missingKeyMessage` | Key lookup (flag → `COMFY_API_KEY`; the 1.x name is kept), a format check, and the "key not found" text |
 | `loadEnvFiles` | Load `./.env` then `~/.stability/.env` into `process.env` (what the CLI does at startup; the library never does it on its own) |
-| `BASE_URL` (`https://stability.comfy.org`), `API_KEY_ENV`, `API_KEY_URL`, `DEFAULT_POLL_INTERVAL`, `DEFAULT_TIMEOUT`, `MAX_RETRIES`, `getOutputDir`, `getPollInterval`, `getTimeout` | Defaults |
+| `BASE_URL` (`https://stability.comfy.org`), `API_KEY_ENV`, `API_KEY_URL`, `DEFAULT_POLL_INTERVAL`, `DEFAULT_TIMEOUT`, `MAX_RETRIES` | Defaults |
+| `getOutputDir`, `getPollInterval`, `getTimeout` | The CLI's settings from `STABILITY_OUTPUT_DIR`, `STABILITY_POLL_INTERVAL`, `STABILITY_TIMEOUT` (see [Environment variables](#environment-variables)) |
 
 ```typescript
 import { validateModelParams, STYLE_PRESETS } from 'stability-ai-api/config';
@@ -629,43 +641,25 @@ const { valid, errors } = validateModelParams('sd3', { model: 'sd3.5-flash', cfg
 | `logger`, `setLogLevel` | The shared winston logger |
 | `MAX_DOWNLOAD_SIZE`, `DOWNLOAD_TIMEOUT_MS`, `MAX_REDIRECTS` | Download limits |
 
-### Building from Source
-
-```bash
-# Install dependencies
-npm install
-
-# Build TypeScript to JavaScript
-npm run build
-
-# Output is in dist/
-ls dist/
-# api.js, api.d.ts, cli.js, cli.d.ts, config.js, config.d.ts, utils.js, utils.d.ts, types/
-```
-
 ## Programmatic Usage
-
-You can use the Stability AI API directly in your Node.js applications.
 
 ### Basic Setup
 
 ```typescript
-// If installed via npm
 import { StabilityAPI } from 'stability-ai-api';
 
-// If running from source
-import { StabilityAPI } from './src/api.js';
-
-// No arguments: uses the COMFY_API_KEY environment variable
-const api = new StabilityAPI();
-
-// Or pass the key, positionally or as an options object
-const api = new StabilityAPI('your-api-key-here');
-const api = new StabilityAPI({ apiKey: 'your-api-key-here', logLevel: 'warn' });
+const api = new StabilityAPI();   // key from COMFY_API_KEY
 ```
 
-The examples below each create their own `api` where they are complete programs;
-the shorter snippets assume the `api` from this section.
+The constructor also takes the key positionally, or an options object:
+
+```typescript
+new StabilityAPI('your-comfy-key');
+new StabilityAPI({ apiKey: 'your-comfy-key', logLevel: 'warn' });
+new StabilityAPI({ baseUrl: 'https://proxy.example' });   // any HTTPS host; default https://stability.comfy.org
+```
+
+The snippets below assume the `api` from this section.
 
 ### Methods
 
@@ -693,8 +687,8 @@ for 1.x compatibility.
 // For Creative Upscale or if you want to poll manually
 const taskId = 'abc123-task-id';
 
-// Poll once
-const status = await api.getResult(taskId);
+// Poll once: the ImageResult when finished, the { id, status } handle while in progress
+const polled = await api.getResult(taskId);
 
 // Or wait for completion with auto-polling
 const result = await api.waitForResult(taskId, {
@@ -812,10 +806,6 @@ const result = await api.waitForResult(taskId, {
 });
 ```
 
-*Until 1.0 this section described exponential backoff, a `maxRetries` option,
-and no retry on `429`; none of it matched the code, whose retry check never
-fired. The table above is what 1.0 does.*
-
 ## CLI Usage
 
 ### Show Help
@@ -834,15 +824,30 @@ sai --examples
 sai generate ultra|core|sd3   --prompt "…" [options]
 sai upscale  fast|conservative|creative --image <path> [options]
 sai edit     erase|inpaint|outpaint|search-replace|search-recolor|remove-bg|replace-bg --image <path> [options]
-sai control  sketch|structure|style|style-transfer --image <path> [options]
+sai control  sketch|structure|style --image <path> --prompt "…" [options]
+sai control  style-transfer --init-image <path> --style-image <path> [options]
 sai 3d       fast|point-aware --image <path> [options]
-sai result   <taskId>
+sai result   <taskId> [--timeout <seconds>]
 sai credits
 ```
 
-Each subcommand's `--help` lists its options, which mirror the API parameters in the
-sections above (`--aspect-ratio` for `aspect_ratio`, and so on). `sai --examples`,
-`sai edit examples` and `sai control examples` print worked examples.
+Global options go before the command: `--api-key <key>`, `--output-dir <dir>` (default
+`STABILITY_OUTPUT_DIR`, else `datasets/stability`) and `--log-level`. Each subcommand's
+`--help` lists its options. Most are the API name in kebab case (`--aspect-ratio` for
+`aspect_ratio`); the exceptions are in the table under [Edit Operations](#edit-operations).
+`sai --examples`, `sai edit examples` and `sai control examples` print worked examples.
+
+### Environment variables
+
+| Variable | Read by | Effect |
+|---|---|---|
+| `COMFY_API_KEY` | library and CLI | The API key |
+| `STABILITY_OUTPUT_DIR` | CLI | Where results are saved (default `datasets/stability`) |
+| `STABILITY_POLL_INTERVAL` | CLI | Seconds between polls of an async task (default 10) |
+| `STABILITY_TIMEOUT` | CLI | Seconds to poll before giving up (default 300; `--timeout` wins) |
+
+The `STABILITY_` prefix is this package's namespace. `STABILITY_API_KEY`, the one variable
+that held a Stability credential, is not read.
 
 ### Resume an Async Task
 
@@ -868,13 +873,7 @@ Progress goes to stdout; warnings and errors go to **stderr**. `--log-level` tak
 
 ### Check Credits
 
-```bash
-sai credits
-```
-
-Says where to look: Comfy does not report credits through this API. Its
-`/v1/user/balance` always answers 0, so the command no longer queries it. Check the
-workspace balance at [platform.comfy.org](https://platform.comfy.org) (Settings → Billing).
+`sai credits` says where to look; see [Check Account Credits](#check-account-credits).
 
 ### 3D Commands
 
@@ -882,8 +881,6 @@ workspace balance at [platform.comfy.org](https://platform.comfy.org) (Settings 
 sai 3d fast --image ./chair.png [--texture-resolution 512|1024|2048] [--foreground-ratio 0.1-1] [--remesh none|triangle|quad] [--vertex-count -1..20000]
 sai 3d point-aware --image ./statue.png [--texture-resolution …] [--foreground-ratio 1-2] [--remesh …] [--target-type none|vertex|face] [--target-count 100-20000] [--guidance-scale 1-10] [--seed N]
 ```
-
-Saves `<output-dir>/<model>/<timestamp>_<input-name>.glb` and a `_metadata.json` beside it.
 
 ### Batch Processing
 
@@ -918,7 +915,8 @@ datasets/
 ```
 
 **Metadata includes:**
-- Model used
+- `model`: the output folder's name (`sd3`, `edit-erase`, `results`, …). The SD 3.5 variant
+  that ran is `parameters.model`
 - Generation timestamp
 - All parameters (prompt, aspect_ratio, seed, etc.); an input image URL is recorded with its query string redacted
 - Result information (finish_reason, seed)
@@ -926,20 +924,12 @@ datasets/
 
 ## Security Features
 
-### API Key Protection
-- API keys are redacted in all logs (shows only the last 4 characters: `xxx...1234`)
-- Never logged in full, even in DEBUG mode
-- Prevents accidental exposure in log aggregation systems
-
-### Error Message Sanitization
-- In production (`NODE_ENV=production`), returns generic error messages
-- Prevents information disclosure about internal systems
-- Development mode shows detailed errors for debugging
-
-### HTTPS Enforcement
-- Base URLs must use HTTPS protocol
-- Constructor throws error if HTTP URL is provided
-- Prevents man-in-the-middle attacks
+- **Keys** are never logged in full; debug lines show the last 4 characters.
+- **Errors** under `NODE_ENV=production` get generic messages for unmapped statuses; the
+  detail stays on `error.body`.
+- **HTTPS only:** the constructor refuses an `http://` base URL.
+- **Limits:** see [Overview](#overview).
+- **Local input files** are checked for existence, size, and PNG/JPEG/WebP/GIF magic bytes.
 
 ### SSRF Protection
 - All image URLs validated before download; HTTPS only
@@ -951,50 +941,6 @@ datasets/
 - API requests follow no redirects, and any redirect that changes origin drops credential headers
 - **DNS rebinding is closed (1.0.1):** downloads connect through an undici dispatcher whose lookup checks the addresses the socket is actually given, so a name that resolves public at validation and private at connect time is refused before any connection is made (docs/DECISIONS.md #10, #23)
 
-### DoS Prevention
-- Request timeout: 180 seconds without data for API calls (synchronous endpoints send nothing until the image is ready)
-- File size limit: 50MB maximum for image processing
-- Redirect limit: Maximum 5 redirects
-- Prevents resource exhaustion attacks
-
-### Parameter Validation
-- Pre-flight validation using `validateModelParams()`
-- Validates all parameters against model constraints
-- Saves API credits by catching errors early
-
-### Image File Validation
-- Magic byte checking for PNG, JPEG, WebP and GIF
-- File size validation
-- Format/extension validation
-- Prevents processing of malicious files
-
-## Testing
-
-The service includes comprehensive testing:
-
-```bash
-# Run all tests (no network: test/setup.js fails any test that leaves localhost)
-npm test
-
-# Check the wrapper against Stability's live OpenAPI spec
-npm run check:spec            # live
-npm run check:spec:snapshot   # offline, against docs/openapi-snapshot-2026-09-22.json
-npm run check:spec:control    # prove the check can fail
-
-# Check that Comfy still serves every wrapped path (no key sent: 401 = served, 404 = gone;
-# two decoy paths must 404, so a blanket 401 fails the run)
-npm run check:routes
-
-# Watch mode for development
-npm run test:watch
-
-# Interactive UI
-npm run test:ui
-
-# Coverage report
-npm run test:coverage
-```
-
 ## Troubleshooting
 
 ### Common Issues
@@ -1003,10 +949,6 @@ npm run test:coverage
 ```bash
 # Verify a Comfy key is set (a Stability sk-… key gets 401 on Comfy)
 [ -n "$COMFY_API_KEY" ] && echo "COMFY_API_KEY is set"
-
-
-# Or use CLI flag
-sai generate ultra --api-key "your-key" --prompt "test"
 ```
 
 **Invalid Parameters:**
@@ -1041,29 +983,35 @@ sai upscale fast --image /full/path/to/photo.jpg
 sai generate ultra --prompt "test" --log-level debug
 ```
 
-### Response Types
+### Async tasks and filtered results
 
-**Synchronous (Ultra, Core, SD3, Fast/Conservative Upscale, all edit operations except Replace Background, all control operations):**
-- Returns HTTP 200 with image Buffer immediately
-- No polling required
-- CLI spinner shows during request
+- Creative upscale and replace-background return a task id and are polled to the image.
+  If polling times out or a transient failure persists, the task may still complete, and
+  be billed, on the server: `StabilityTaskTimeoutError` carries `taskId`, and
+  `sai result <taskId>` resumes it. A `4xx` while polling means the task failed and will
+  not complete.
+- When the content filter blurs an output, the request still succeeds, and is billed, with
+  `finish_reason: 'CONTENT_FILTERED'`. The library returns it like any image; the CLI saves
+  it, warns, and exits with code **3**.
 
-**3D (Stable Fast 3D, SPAR3D):** synchronous; HTTP 200 with a binary glTF (`model/gltf-binary`)
-in `result.model`. Comfy sends no `seed` or `finish-reason` header with it (observed
-2026-12-13), so those fields are absent.
+## Development
 
-**Asynchronous (Creative Upscale, Replace Background and Relight):**
-- Returns a task ID (202 from creative upscale, 200 JSON from replace-background)
-- Automatically polls for result
-- CLI spinner shows time elapsed and estimated remaining time
-- If polling times out or fails, the task may still complete (and is billed) on the
-  server: the error (`StabilityTaskTimeoutError`) carries `taskId`, and
-  `sai result <taskId>` resumes it
+Requires Node.js 22+.
 
-**Content-filtered results.** When Stability's filter blurs an output, the request still
-succeeds (and is billed) with `finish_reason: 'CONTENT_FILTERED'` on the result. The
-library returns it like any image — check `result.finish_reason`. The CLI saves it,
-prints a ⚠ warning, and exits with code **3** so scripts can tell.
+```bash
+npm install
+npm test                      # unit tests; no network (test/setup.js fails any test that leaves localhost)
+npm run build                 # TypeScript → dist/
+npm run verify                # what CI runs: build, spec-drift control + check, route check, tests
+
+npm run check:spec            # request shapes vs Stability's published spec (live)
+npm run check:spec:snapshot   # the same, offline, against docs/openapi-snapshot-2026-09-22.json
+npm run check:routes          # Comfy still serves every wrapped path (no key: 401 = served, 404 = gone)
+npm run test:coverage
+```
+
+Pull requests are welcome; `npm run verify` must pass. Design decisions and their reasons
+are in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Related Packages
 
@@ -1076,18 +1024,11 @@ This package is part of the img-gen ecosystem. Check out these other AI generati
 
 ---
 
-**Disclaimer:** This project is an independent community wrapper and is not affiliated with Stability AI.
+**Disclaimer:** This project is an independent community wrapper and is not affiliated with Stability AI or Comfy.
 
 ## License
 
 MIT
-
-## Contributing
-
-Contributions welcome! Please ensure all tests pass before submitting PRs:
-```bash
-npm run verify  # build, spec-drift control + check, and all tests must pass
-```
 
 ---
 

@@ -10,7 +10,7 @@
 
 import path from 'path';
 import { InvalidArgumentError } from 'commander';
-import { getOutputDir } from './config.js';
+import { getOutputDir, getPollInterval, getTimeout } from './config.js';
 import { writeToFile, ensureDirectory, promptToFilename, generateTimestampedFilename, detectImageMime, logger } from './utils.js';
 import { redactUrl } from './http.js';
 import type { ImageResult, ModelResult, SD3Params, UpscaleParams, Fast3DParams, PointAware3DParams, RemeshMode } from './types/index.js';
@@ -337,6 +337,16 @@ export function buildControlParams(operation: string, options: ControlOptions): 
   }
 
   return params;
+}
+
+/**
+ * Polling options for the CLI's async commands: the spinner, plus
+ * `STABILITY_POLL_INTERVAL` / `STABILITY_TIMEOUT` (seconds), which .env.example
+ * has always offered but nothing applied until 2.0 (public-interface-validator,
+ * 2026-12-13). A `--timeout` flag wins over the env var.
+ */
+export function cliPollOptions(timeoutOverride?: number): { showSpinner: true; pollInterval: number; timeout: number } {
+  return { showSpinner: true, pollInterval: getPollInterval(), timeout: timeoutOverride ?? getTimeout() };
 }
 
 /**

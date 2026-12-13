@@ -7,7 +7,7 @@
  * except saveImageResult, which writes into a temp directory here.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -25,6 +25,7 @@ import {
   saveImageResult,
   build3DParams,
   saveModelResult,
+  cliPollOptions,
 } from '../src/cli-helpers.js';
 import { Command } from 'commander';
 import ts from 'typescript';
@@ -165,6 +166,27 @@ describe('requiredString', () => {
 
   it.each([undefined, ''])('throws naming the flag for %o', (value) => {
     expect(() => requiredString(value, '--image')).toThrow('--image is required');
+  });
+});
+
+describe('cliPollOptions (STABILITY_POLL_INTERVAL / STABILITY_TIMEOUT)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('defaults to 10 s / 300 s with the spinner on', () => {
+    vi.stubEnv('STABILITY_POLL_INTERVAL', undefined);
+    vi.stubEnv('STABILITY_TIMEOUT', undefined);
+    expect(cliPollOptions()).toEqual({ showSpinner: true, pollInterval: 10, timeout: 300 });
+  });
+
+  it('applies the env overrides .env.example offers (they were read by nothing before 2.0)', () => {
+    vi.stubEnv('STABILITY_POLL_INTERVAL', '3');
+    vi.stubEnv('STABILITY_TIMEOUT', '900');
+    expect(cliPollOptions()).toEqual({ showSpinner: true, pollInterval: 3, timeout: 900 });
+  });
+
+  it('a --timeout flag wins over STABILITY_TIMEOUT', () => {
+    vi.stubEnv('STABILITY_TIMEOUT', '900');
+    expect(cliPollOptions(60).timeout).toBe(60);
   });
 });
 
