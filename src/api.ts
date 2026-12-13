@@ -63,6 +63,14 @@ export { StabilityHttpError, StabilityNetworkError, StabilityTimeoutError } from
  */
 const API_TIMEOUT_MS = 180_000;
 
+/**
+ * Cap on an API response body (2.0). Until 2.0 API responses were read with no
+ * cap; images are a few MB, but a .glb with 2048px textures is larger, and an
+ * unbounded read lets a misbehaving upstream exhaust memory (security review,
+ * L1). 256 MB is far above any real result.
+ */
+const API_MAX_BYTES = 256 * 1024 * 1024;
+
 /** Statuses a poll may retry: throttling and gateway trouble, never client errors. */
 const TRANSIENT_STATUSES = new Set([429, 502, 503, 504]);
 
@@ -343,6 +351,7 @@ export class StabilityAPI {
         headers,
         ...(formData && method === 'POST' ? { form: formData } : {}),
         timeoutMs: options.timeoutMs ?? API_TIMEOUT_MS,
+        maxBytes: API_MAX_BYTES,
         // The API does not redirect; refusing keeps the API key on the API host.
         maxRedirects: 0,
       });
@@ -370,9 +379,15 @@ export class StabilityAPI {
       };
     }
 
-    // A 3D result. Checked by label or by the GLB magic, for the same reason
-    // images are: the bytes were billed, so do not discard them over a label.
-    if (status === 200 && (contentType.startsWith('model/') || isGlb(bytes))) {
+    // A 3D result is recognised by the GLB magic, whatever the label — as images
+    // are by theirs. A `model/*` label on bytes that are not a GLB (an empty
+    // body, glTF-as-JSON, a mislabelled error) is a wrong-shaped response, not
+    // a result: until review it was saved as a "successful" .glb (code-auditor
+    // and security review, 2026-12-13).
+    if (status === 200 && contentType.startsWith('model/') && !isGlb(bytes)) {
+      throw new StabilityResponseError(`Expected a binary glTF (.glb) from ${endpoint} but the ${contentType} body is not one (${bytes.length} bytes)`, bytes.subarray(0, 2000).toString('latin1'));
+    }
+    if (status === 200 && isGlb(bytes)) {
       logger.info(`Received 3D model response (${bytes.length} bytes)`);
       return {
         status,
@@ -485,7 +500,10 @@ export class StabilityAPI {
   ): Promise<ModelResult> {
     const result = await this._submit(path, values, files, { headers: { 'accept': 'model/gltf-binary' } });
     if (isModelResult(result)) return result;
-    throw new StabilityResponseError(`Expected a .glb model from ${path}`, result);
+    // The 3D endpoints are synchronous per the spec. If one ever queues the
+    // job, name the task id in the message so a billed result can be recovered.
+    const taskNote = isTaskResult(result) ? ` (the server returned task ${result.id}; it may still complete)` : '';
+    throw new StabilityResponseError(`Expected a .glb model from ${path}${taskNote}`, result);
   }
 
   /**
@@ -759,8 +777,8 @@ export class StabilityAPI {
    * @returns Balance information with credits property
    *
    * @example
-   * const balance = await api.getBalance();
-   * console.log('Credits remaining:', balance.credits);
+   * // Only meaningful against a baseUrl that reports a real balance.
+   * const balance = await new StabilityAPI({ baseUrl: 'https://your-proxy.example' }).getBalance();
    */
   async getBalance(): Promise<CreditsResult> {
     this._verifyApiKey();
@@ -772,6 +790,7 @@ export class StabilityAPI {
           'accept': 'application/json'
         },
         timeoutMs: API_TIMEOUT_MS,
+        maxBytes: API_MAX_BYTES,
         maxRedirects: 0,
       });
 
@@ -1087,4 +1106,8 @@ export type {
   ControlStyleParams,
   ControlStyleTransferParams,
   ValidationResult,
+  RemeshMode,
+  ThreeDEndpointKey,
+  ThreeDConstraint,
+  ThreeDConstraints,
 } from './types/index.js';

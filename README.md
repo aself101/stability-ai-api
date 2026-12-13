@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node.js Version](https://img.shields.io/node/v/stability-ai-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
-[![Tests](https://img.shields.io/badge/tests-614%20passing-brightgreen)](test/)
+[![Tests](https://img.shields.io/badge/tests-637%20passing-brightgreen)](test/)
 [![Coverage](https://img.shields.io/badge/coverage-94.3%25-brightgreen)](test/)
 
 A TypeScript/Node.js wrapper for Stability AI's image and 3D models — Stable Diffusion 3.5, Stable Image Ultra and Core, upscaling, editing, control, Stable Fast 3D and Stable Point Aware 3D — with a command-line interface.
@@ -100,7 +100,7 @@ Stability AI's models are served by Comfy's Stability-compatible endpoint (`http
 - **Organized Storage** - Structured directories with timestamped files and metadata
 - **CLI Orchestration** - Command-line tool with subcommands for generation and upscaling
 - **Full TypeScript Support** - Complete type definitions for all API methods, parameters, and responses
-- **Comprehensive Testing** - 614 tests (line coverage 94.3% when measured at 1.0.1, 2026-09-22; not re-measured for 2.0), no network access beyond local test servers; CI also runs a spec-drift check against Stability's published spec and a route check that Comfy still serves every wrapped path
+- **Comprehensive Testing** - 637 tests (line coverage 94.3% when measured at 1.0.1, 2026-09-22; not re-measured for 2.0), no network access beyond local test servers; CI also runs a spec-drift check against Stability's published spec and a route check that Comfy still serves every wrapped path
 
 ### Endpoint Summary
 
@@ -169,7 +169,7 @@ SD3.5 models, text-to-image and image-to-image, on one endpoint.
 | `sd3.5-medium` | 3.5 | |
 | `sd3.5-flash` | 2.5 | Distilled Medium, 4 steps |
 
-Credit costs are from the API reference as of 2026-09-22.
+Credit costs are Stability's, from its API reference as of 2026-09-22. Comfy bills its own credits; see [Comfy's pricing](https://router.comfy.org/pricing/).
 
 **Best for:** General-purpose generation; Flash and Turbo for speed and cost
 

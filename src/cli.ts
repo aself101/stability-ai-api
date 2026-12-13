@@ -893,9 +893,11 @@ async function handleCreditsCommand(globalOptions: GlobalOptions): Promise<void>
   // Comfy answers /v1/user/balance with a fixed `credits: 0` (its migration
   // docs), so querying it would print a balance that is always wrong. Until
   // 2.0 this printed Stability's real balance. See docs/DECISIONS.md #24.
+  // Written to stdout, not the logger: this text is the command's whole
+  // output, and `--log-level error` used to silence it (review 2026-12-13).
   setLogLevel(globalOptions.logLevel);
-  logger.warn('Comfy does not report credits through this API (its /v1/user/balance always answers 0).');
-  logger.warn('Check the balance of the workspace that owns your key at https://platform.comfy.org (Settings → Billing).');
+  console.log('Comfy does not report credits through this API (its /v1/user/balance always answers 0).');
+  console.log('Check the balance of the workspace that owns your key at https://platform.comfy.org (Settings → Billing).');
 }
 
 /**
@@ -1161,7 +1163,7 @@ REPLACE BACKGROUND & RELIGHT (async)
       --light-direction above \\
       --light-strength 0.8
 
-CREDITS:
+CREDITS (Stability's former prices; Comfy bills its own: https://router.comfy.org/pricing/):
   - Erase: 5 credits
   - Inpaint: 5 credits
   - Outpaint: 4 credits
@@ -1351,7 +1353,7 @@ STYLE-TRANSFER - Apply style from one image to another
       --style-image ./watercolor.jpg \\
       --prompt "soft watercolor portrait"
 
-CREDITS:
+CREDITS (Stability's former prices; Comfy bills its own: https://router.comfy.org/pricing/):
   - Sketch: 5 credits
   - Structure: 5 credits
   - Style: 5 credits

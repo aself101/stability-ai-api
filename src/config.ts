@@ -1112,12 +1112,16 @@ export function validate3DParams(model: string, params: Record<string, unknown>)
   }
 
   const ranges = ['foreground_ratio', 'vertex_count', 'target_count', 'guidance_scale', 'seed'] as const;
+  // Counts and seeds are whole numbers; the server rejects 100.5 vertices.
+  const integers = new Set<string>(['vertex_count', 'target_count', 'seed']);
   for (const field of ranges) {
     const range = constraints[field];
     const value = params[field];
     if (value === undefined || value === null || !range) continue;
     if (typeof value !== 'number' || !Number.isFinite(value) || value < range.min || value > range.max) {
       errors.push(`${field} must be between ${range.min} and ${range.max} for ${model}`);
+    } else if (integers.has(field) && !Number.isInteger(value)) {
+      errors.push(`${field} must be a whole number for ${model}`);
     }
   }
 

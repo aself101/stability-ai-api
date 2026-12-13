@@ -68,7 +68,10 @@ describe('constructor', () => {
   // Negative control for 2.0: 1.x sent this key; on Comfy that would disclose a
   // Stability credential to a third party, and it does not authenticate there.
   it('never sends STABILITY_API_KEY, and fails before the network', async () => {
-    vi.stubEnv('COMFY_API_KEY', '');
+    // undefined, not '': '' is not nullish, so a `?? STABILITY_API_KEY`
+    // fallback would never be reached and this test would pass vacuously
+    // (test-architect mutation 12, 2026-12-13).
+    vi.stubEnv('COMFY_API_KEY', undefined);
     vi.stubEnv('STABILITY_API_KEY', 'sk-stability-000000');
     const calls = stubFetch(() => imageResponse());
     const error = await new StabilityAPI(null, undefined, 'error').generateCore({ prompt: 'p' }).catch(e => e);
@@ -85,8 +88,8 @@ describe('constructor', () => {
   });
 
   it('with no key anywhere, the first request throws before touching the network', async () => {
-    vi.stubEnv('COMFY_API_KEY', '');
-    vi.stubEnv('STABILITY_API_KEY', '');
+    vi.stubEnv('COMFY_API_KEY', undefined);
+    vi.stubEnv('STABILITY_API_KEY', undefined);
     const calls = stubFetch(() => imageResponse());
     await expect(new StabilityAPI(null, undefined, 'error').generateCore({ prompt: 'p' })).rejects.toThrow('API key is required');
     expect(calls).toHaveLength(0);

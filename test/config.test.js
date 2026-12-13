@@ -807,6 +807,14 @@ describe('validate3DParams', () => {
     expect(result.errors.join('; ')).toContain(message);
   });
 
+  it.each([
+    ['stable-fast-3d', { vertex_count: 1.5 }, 'vertex_count must be a whole number'],
+    ['stable-point-aware-3d', { target_count: 100.5 }, 'target_count must be a whole number'],
+    ['stable-point-aware-3d', { seed: 7.2 }, 'seed must be a whole number'],
+  ])('%s rejects fractional %j', (model, params, message) => {
+    expect(validate3DParams(model, params).errors).toEqual([`${message} for ${model}`]);
+  });
+
   it('accepts texture_resolution as the string the API takes', () => {
     expect(validate3DParams('stable-fast-3d', { texture_resolution: '1024' }).valid).toBe(true);
   });

@@ -539,8 +539,15 @@ ranges and defaults.
 holds `{ model: Buffer, content_type?, finish_reason?, seed? }`. *Rejected:* reusing
 `ImageResult` with a GLB in `image`. That would make `isImageResult`, `saveImageResult`
 and every `.image` consumer accept a mesh as a picture. `_sendRaw` recognises a model by
-a `model/*` content type or the GLB magic (`glTF`, 12-byte header). It matches the image
-rule, under which billed bytes are kept whatever their label (#16).
+the GLB magic (`glTF`, 12-byte header), whatever the label. A `model/*` label on bytes
+that are not a GLB throws `StabilityResponseError` (#16). The first cut accepted the
+label alone. The 2026-12-13 review (code-auditor, with the security reviewer separately)
+showed that an empty body or glTF-as-JSON was then saved as a "successful" `.glb` and
+the CLI exited 0. The test reviewer argued the other way, to keep `model/gltf+json`
+bytes as billed output. It was overruled because the spec and our `accept` header both
+name binary glTF only, and a silent wrong file costs more than a loud error that
+carries the body. API responses are also capped at 256 MB now (security L1), so the
+larger `.glb` bodies are no longer read unbounded.
 
 **`texture_resolution` is a number in the wrapper and a string in the spec**
 (`enum: ["512","1024","2048"]`). The value goes out as a multipart string either way,

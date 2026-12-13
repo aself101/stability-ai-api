@@ -15,50 +15,40 @@
  * The probe cannot check fields: Comfy authenticates before it validates, so
  * the zero-spend validator oracle of DECISIONS #4 does not work here.
  *
- * The control is built in: a path that cannot exist must answer 404, or a
- * blanket 401 (auth moved in front of routing) would make every route look
- * served — then the run FAILs instead of passing vacuously.
+ * The control is built in: decoy paths must answer 404, or a blanket 401
+ * (auth moved in front of routing) would make every route look served — then
+ * the run FAILs instead of passing vacuously. The logic lives in
+ * comfy-routes.ts and is unit-tested (test/comfy-routes.test.ts).
  *
  * Usage:
- *   npx tsx scripts/check-comfy-routes.ts                 # default host
+ *   npx tsx scripts/check-comfy-routes.ts                  # default host
  *   npx tsx scripts/check-comfy-routes.ts --base https://… # another host
  *
- * Exit 1 on any route not answering 401, or a control not answering 404.
+ * Exit 1 on any route not answering 401, a decoy not answering 404, or a usage error.
  */
 
-import { BASE_URL, ENDPOINT_FIELDS, MODEL_ENDPOINTS } from '../src/config.js';
+import { BASE_URL } from '../src/config.js';
+import { buildProbes, evaluateProbes, parseBase } from './comfy-routes.js';
 
-const args = process.argv.slice(2);
-const baseIdx = args.indexOf('--base');
-const base = baseIdx >= 0 ? args[baseIdx + 1] : BASE_URL;
-
-interface Probe { method: 'GET' | 'POST'; path: string; expect: number; why: string }
-
-const probes: Probe[] = [
-  ...Object.keys(ENDPOINT_FIELDS).map((path): Probe => ({ method: 'POST', path, expect: 401, why: 'wrapped endpoint' })),
-  { method: 'GET', path: `${MODEL_ENDPOINTS.results}/0000000000000000`, expect: 401, why: 'async results polling' },
-  { method: 'GET', path: '/v1/user/balance', expect: 401, why: 'getBalance' },
-  // Controls: must be unserved, or a blanket 401 would pass everything above.
-  { method: 'POST', path: '/v2beta/stable-image/generate/nonexistent-control', expect: 404, why: 'CONTROL' },
-  { method: 'POST', path: '/v2beta/3d/nonexistent-control', expect: 404, why: 'CONTROL' },
-];
-
-let failed = 0;
-for (const p of probes) {
-  let status: number | string;
-  try {
-    // Bounded: a slow upstream must fail the run, not hang it. No redirects:
-    // a redirect is a change worth seeing, not following.
-    const res = await fetch(`${base}${p.path}`, { method: p.method, redirect: 'manual', signal: AbortSignal.timeout(20_000) });
-    status = res.status;
-    await res.body?.cancel();
-  } catch (e) {
-    status = `error: ${(e as Error).message}`;
-  }
-  const ok = status === p.expect;
-  if (!ok) failed++;
-  console.log(`${ok ? 'ok  ' : 'FAIL'}  ${p.method} ${p.path} → ${status} (expected ${p.expect}; ${p.why})`);
+let base: string;
+try {
+  base = parseBase(process.argv.slice(2), BASE_URL);
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
 }
 
-console.log(`\n${probes.length} probes against ${base}: ${failed} FAIL`);
+const results = await evaluateProbes(base, buildProbes(), async (url, method) => {
+  // Bounded: a slow upstream must fail the run, not hang it. No redirects:
+  // a redirect is a change worth seeing, not following.
+  const res = await fetch(url, { method, redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+  await res.body?.cancel();
+  return res.status;
+});
+
+for (const r of results) {
+  console.log(`${r.ok ? 'ok  ' : 'FAIL'}  ${r.method} ${r.path} → ${r.status} (expected ${r.expect}; ${r.why})`);
+}
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length} probes against ${base}: ${failed} FAIL`);
 process.exit(failed ? 1 : 0);

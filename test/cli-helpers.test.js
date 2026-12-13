@@ -175,21 +175,22 @@ describe('build3DParams', () => {
   };
 
   it('Stable Fast 3D takes only its own fields', () => {
-    expect(build3DParams('stable-fast-3d', all)).toEqual({
+    expect(build3DParams('stable-fast-3d', all)).toStrictEqual({
       texture_resolution: 2048, foreground_ratio: 0.5, remesh: 'quad', vertex_count: 5000,
     });
   });
 
   it('SPAR3D takes only its own fields (no vertex_count)', () => {
-    expect(build3DParams('stable-point-aware-3d', all)).toEqual({
+    expect(build3DParams('stable-point-aware-3d', all)).toStrictEqual({
       texture_resolution: 2048, foreground_ratio: 0.5, remesh: 'quad',
       target_type: 'face', target_count: 3000, guidance_scale: 4, seed: 9,
     });
   });
 
   it('sends nothing that was not set (server defaults apply), but keeps 0', () => {
-    expect(build3DParams('stable-fast-3d', { image: 'x.png' })).toEqual({});
-    expect(build3DParams('stable-point-aware-3d', { image: 'x.png', seed: 0 })).toEqual({ seed: 0 });
+    // Keys, not toEqual: toEqual ignores undefined-valued keys (test-architect).
+    expect(Object.keys(build3DParams('stable-fast-3d', { image: 'x.png' }))).toEqual([]);
+    expect(build3DParams('stable-point-aware-3d', { image: 'x.png', seed: 0 })).toStrictEqual({ seed: 0 });
   });
 });
 

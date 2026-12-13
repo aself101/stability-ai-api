@@ -35,11 +35,17 @@ docs/DECISIONS.md #24.
   workspace's credits. The method is kept and marked `@deprecated`. Nothing in the types
   shows the change, which is why it is listed here.
 - **`sai credits` no longer calls the API.** It would always print 0, so it says where
-  to check the balance (platform.comfy.org, Settings → Billing) and exits 0.
+  to check the balance (platform.comfy.org, Settings → Billing) on stdout, at every
+  `--log-level`, and exits 0.
 - The `401` message names a Comfy key and its key page, and says a Stability key does
   not work. The `402` message points at Comfy workspace credits. Code that matched the
   1.x message text (`'Check your API key'`) must match on `error.status` instead.
 - `npm run verify`, `prepublishOnly` and CI run a new `check:routes` (below).
+- **TypeScript:** `getResult()` now returns `ImageResult | ModelResult | TaskResult |
+  Record<string, unknown>`. Code that read `.id` or `.status` off the non-image branch
+  without narrowing no longer compiles, because `ModelResult` has no index signature.
+  Narrow with `isTaskResult` / `isImageResult`. Runtime behaviour is unchanged.
+- API responses are capped at 256 MB. Until now they were read unbounded.
 - Package description and keywords name Comfy and the 3D models.
 
 ### Added
@@ -58,9 +64,12 @@ docs/DECISIONS.md #24.
   `API_KEY_ENV`, `API_KEY_URL` and `missingKeyMessage` in `stability-ai-api/config`;
   `isModelResult` and the `ModelResult`, `Fast3DParams`, `PointAware3DParams`,
   `RemeshMode`, `ThreeDEndpointKey`, `ThreeDConstraint(s)` types.
-- A `.glb` response is recognised by its `model/*` content type or by the GLB magic
-  (`glTF`), as an image is recognised by its magic bytes. A 3D endpoint that answers with
-  anything else throws `StabilityResponseError`.
+- A `.glb` response is recognised by the GLB magic (`glTF`), whatever its content type,
+  as an image is recognised by its magic bytes. A `model/*` body that is not a GLB (empty,
+  glTF-as-JSON) and a 3D endpoint answering with anything else both throw
+  `StabilityResponseError`. If a 3D endpoint ever answers with a task id, the message
+  names it so the billed task can be recovered.
+- `validate3DParams` rejects fractional `vertex_count`, `target_count` and `seed`.
 - `scripts/check-comfy-routes.ts` (`npm run check:routes`): requests every wrapped path,
   plus results polling and balance, with **no key**. Comfy routes before it
   authenticates, so a served path answers 401 and an unserved one 404. Two decoy paths

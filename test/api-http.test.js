@@ -108,6 +108,27 @@ describe('3D model responses', () => {
     expect(result).toMatchObject({ seed: '7', finish_reason: 'SUCCESS' });
   });
 
+  it.each([
+    ['an empty body', Buffer.alloc(0)],
+    ['glTF as JSON text', Buffer.from('{"asset":{"version":"2.0"}}')],
+  ])('throws StabilityResponseError for a model/* label on %s (it used to save it as a .glb)', async (_what, bytes) => {
+    stubFetch(() => new Response(bytes, { status: 200, headers: { 'content-type': 'model/gltf-binary' } }));
+
+    const error = await api.generateFast3D(png).catch(e => e);
+
+    expect(error).toBeInstanceOf(StabilityResponseError);
+    expect(error.message).toContain('is not one');
+  });
+
+  it('names the task id when a 3D endpoint answers with one, so a billed job can be recovered', async () => {
+    stubFetch(() => jsonResponse(202, { id: 'task-3d-1' }));
+
+    const error = await api.generatePointAware3D(png).catch(e => e);
+
+    expect(error).toBeInstanceOf(StabilityResponseError);
+    expect(error.message).toContain('task task-3d-1');
+  });
+
   it('throws StabilityResponseError when a 3D endpoint answers with an image', async () => {
     stubFetch(() => imageResponse());
 
