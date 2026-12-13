@@ -8,7 +8,7 @@ parsers read the file as one document.
 
 ## [Unreleased]
 
-## [2.0.0] - unreleased
+## [2.0.0] - 2026-12-13
 
 Stability AI handed its image and 3D API to Comfy. On 2026-12-13 `api.stability.ai`
 answered `POST /v2beta/stable-image/generate/core` and `POST /v2beta/3d/stable-fast-3d`
