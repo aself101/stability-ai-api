@@ -48,3 +48,19 @@ above, and `check:routes` shows Comfy routes each of them.
    that sends them.
 4. **Comfy's migration guide, not its transition page, is right about async.** Creative
    upscale and results polling work. DECISIONS #24 recorded the two pages disagreeing.
+
+## Post-publish check (2.0.0 from npm)
+
+After `npm publish` (Alex, 2026-12-13; `latest` 2.0.0, gitHead `17e44bb`, tarball 200 about
+300 s after publish), the global install was replaced (`npm i -g stability-ai-api@2.0.0`; it
+had been 1.0.0), and the installed `sai` was run live with `COMFY_API_KEY` **and**
+`STABILITY_API_KEY` both set in the shell:
+
+| run | result | wall s | output |
+|---|---|---|---|
+| `sai generate sd3 --model sd3.5-flash` | OK, exit 0 | 25 | 1.06 MB PNG |
+| `sai 3d fast --image <that PNG>` | OK, exit 0 | 38 | 1.16 MB `.glb` (GLB v2, header length = file length), metadata `content_type: model/gltf-binary` |
+
+The second run's file name repeats the input's timestamp prefix
+(`…_2026_12_1321_34_41_060asmallbrass….glb`). That is cosmetic and filed in the tracker
+(`stability-ai-api`, issue 80f53c64).
