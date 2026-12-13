@@ -1163,14 +1163,7 @@ REPLACE BACKGROUND & RELIGHT (async)
       --light-direction above \\
       --light-strength 0.8
 
-CREDITS (Stability's former prices; Comfy bills its own: https://router.comfy.org/pricing/):
-  - Erase: 5 credits
-  - Inpaint: 5 credits
-  - Outpaint: 4 credits
-  - Search & Replace: 5 credits
-  - Search & Recolor: 5 credits
-  - Remove Background: 5 credits
-  - Replace BG & Relight: 8 credits
+PRICING: Comfy bills per call; see https://router.comfy.org/pricing/
 
 ${'='.repeat(60)}
 `);
@@ -1353,11 +1346,7 @@ STYLE-TRANSFER - Apply style from one image to another
       --style-image ./watercolor.jpg \\
       --prompt "soft watercolor portrait"
 
-CREDITS (Stability's former prices; Comfy bills its own: https://router.comfy.org/pricing/):
-  - Sketch: 5 credits
-  - Structure: 5 credits
-  - Style: 5 credits
-  - Style Transfer: 8 credits
+PRICING: Comfy bills per call; see https://router.comfy.org/pricing/
 
 ${'='.repeat(60)}
 `);

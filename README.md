@@ -78,7 +78,6 @@ Full TypeScript support with exported types for all parameters and responses.
 - [TypeScript Support](#typescript-support)
 - [Programmatic Usage](#programmatic-usage)
 - [CLI Usage](#cli-usage)
-- [Examples](#examples)
 - [Data Organization](#data-organization)
 - [Security Features](#security-features)
 - [Testing](#testing)
@@ -162,14 +161,12 @@ Fast and affordable SDXL successor with style presets.
 ### Stable Diffusion 3.5
 SD3.5 models, text-to-image and image-to-image, on one endpoint.
 
-| Model | Credits | Notes |
-|---|---|---|
-| `sd3.5-large` | 6.5 | Server default |
-| `sd3.5-large-turbo` | 4 | Distilled Large, fewer steps |
-| `sd3.5-medium` | 3.5 | |
-| `sd3.5-flash` | 2.5 | Distilled Medium, 4 steps |
-
-Credit costs are Stability's, from its API reference as of 2026-09-22. Comfy bills its own credits; see [Comfy's pricing](https://router.comfy.org/pricing/).
+| Model | Notes |
+|---|---|
+| `sd3.5-large` | Server default |
+| `sd3.5-large-turbo` | Distilled Large, fewer steps |
+| `sd3.5-medium` | |
+| `sd3.5-flash` | Distilled Medium, 4 steps; cheapest and fastest |
 
 **Best for:** General-purpose generation; Flash and Turbo for speed and cost
 
@@ -195,7 +192,7 @@ before it is sent.
 **Best for:** Quick upscales, batch processing
 
 **Parameters:**
-- `image` - Input image to upscale (required)
+- `image` - Input image to upscale (required; at most 1,048,576 pixels; use Conservative for larger)
 - `output_format` - Output format (jpeg, png, webp)
 
 ### Upscale Conservative
@@ -217,7 +214,10 @@ before it is sent.
 **Best for:** Enhancing and reimagining images, artistic upscales
 
 **Parameters:**
-- `image` - Input image to upscale (required)
+- `image` - Input image to upscale (required; at most 1,048,576 pixels). On Comfy an
+  oversized image is **accepted at submit and fails at the first poll** with `400 "The
+  request was rejected as invalid for this model."`; Stability rejected it up front
+  (observed 2026-12-13). Check the size before submitting.
 - `prompt` - Guidance for creative upscaling (**required** by the API)
 - `negative_prompt` - What to avoid
 - `creativity` - Creative freedom level (0.1-0.5, server default 0.3, higher = more creative)
@@ -336,18 +336,6 @@ Replace background with AI-generated imagery and adjust lighting (asynchronous).
 ### Style Presets (for applicable operations)
 Available presets: enhance, anime, photographic, digital-art, comic-book, fantasy-art, line-art, analog-film, neon-punk, isometric, low-poly, origami, modeling-compound, cinematic, 3d-model, pixel-art, tile-texture
 
-### Edit Credits
-Stability's former per-call prices, kept for comparison. Comfy bills its own credits; see
-[Comfy's pricing](https://router.comfy.org/pricing/).
-
-- Erase: 5 credits
-- Inpaint: 5 credits
-- Outpaint: 4 credits
-- Search & Replace: 5 credits
-- Search & Recolor: 5 credits
-- Remove Background: 5 credits
-- Replace BG & Relight: 8 credits
-
 ## Control Operations
 
 4 control operations for guided image generation with structure, style, and sketch inputs.
@@ -409,14 +397,6 @@ Transfer the artistic style from one image to another image.
 - `change_strength` - How much to modify the original (0.1-1)
 - `seed` - Random seed (0 to 4,294,967,294)
 - `output_format` - Output format (jpeg, png, webp)
-
-### Control Credits
-Stability's former per-call prices; Comfy bills its own ([pricing](https://router.comfy.org/pricing/)).
-
-- Sketch: 5 credits
-- Structure: 5 credits
-- Style: 5 credits
-- Style Transfer: 8 credits
 
 ## 3D Models
 
@@ -484,7 +464,8 @@ The key is a **Comfy** API key. A Stability AI key (`sk-…`) does not authentic
 1. Sign in at [platform.comfy.org](https://platform.comfy.org/profile/api-keys) and open **API Keys**
 2. Click **+ New**, name the key, and click **Generate** (it is shown once; copy it)
 3. Add credits to the **same workspace** under Settings → Billing (minimum $5). Credits
-   are per workspace, and a key in an empty workspace gets `402`.
+   are per workspace, and a key in an empty workspace gets `402`. Per-model prices:
+   [router.comfy.org/pricing](https://router.comfy.org/pricing/).
 
 ### 2. Configure Your API Key
 
@@ -686,165 +667,15 @@ const api = new StabilityAPI({ apiKey: 'your-api-key-here', logLevel: 'warn' });
 The examples below each create their own `api` where they are complete programs;
 the shorter snippets assume the `api` from this section.
 
-### Generation Methods
+### Methods
 
-#### Stable Image Ultra - Text-to-Image
-
-```javascript
-import { StabilityAPI } from 'stability-ai-api';
-
-const api = new StabilityAPI();
-
-const result = await api.generateUltra({
-  prompt: 'a serene mountain landscape at sunset',
-  aspect_ratio: '16:9',
-  seed: 42,
-  output_format: 'png'
-});
-
-// result.image is a Buffer containing the PNG data
-console.log('Generated image, seed:', result.seed);
-console.log('Finish reason:', result.finish_reason);
-```
-
-#### Stable Image Ultra - Image-to-Image
-
-```javascript
-const result = await api.generateUltra({
-  prompt: 'transform into oil painting style',
-  image: './photo.jpg',  // Local file path
-  strength: 0.6,         // 0.0 = identical to input, 1.0 = completely new
-  aspect_ratio: '1:1',
-  output_format: 'png'
-});
-```
-
-#### Stable Image Core with Style Presets
-
-```javascript
-const result = await api.generateCore({
-  prompt: 'cyberpunk city at night',
-  aspect_ratio: '21:9',
-  style_preset: 'cinematic',  // photographic, anime, cinematic, etc.
-  seed: 12345,
-  output_format: 'png'
-});
-```
-
-#### Stable Diffusion 3.5
-
-```javascript
-const result = await api.generateSD3({
-  prompt: 'fantasy castle on a floating island',
-  model: 'sd3.5-large-turbo',  // sd3.5-large, sd3.5-large-turbo, sd3.5-medium, sd3.5-flash
-  aspect_ratio: '16:9',
-  negative_prompt: 'blurry, low quality',
-  cfg_scale: 2,
-  seed: 999,
-  output_format: 'webp'
-});
-
-// Image-to-image: no aspect_ratio (the output keeps the input's shape)
-const restyled = await api.generateSD3({
-  prompt: 'the same castle at golden hour, oil painting',
-  image: './castle.png',
-  strength: 0.7,
-  style_preset: 'fantasy-art'
-});
-```
-
-### Upscaling Methods
-
-#### Fast Upscale (4x, ~1 second)
-
-```javascript
-const result = await api.upscaleFast(
-  './low_res.jpg',  // Image path
-  'png'             // Output format (optional)
-);
-
-// Synchronous - returns immediately with upscaled image
-console.log('Upscaled image size:', result.image.length);
-```
-
-**Note:** Input image must be ≤1MP (1,048,576 pixels). For larger images, use Conservative Upscale.
-
-#### Conservative Upscale (20-40x to 4MP)
-
-```javascript
-const result = await api.upscaleConservative('./photo.jpg', {
-  prompt: 'enhance details and sharpness',
-  negative_prompt: 'blurry, artifacts',
-  creativity: 0.25, // 0.2-0.5; lower stays closer to the original
-  seed: 42,
-  output_format: 'png'
-});
-
-// Synchronous - minimal alteration to original
-```
-
-#### Creative Upscale (20-40x with reimagining)
-
-```javascript
-const result = await api.upscaleCreative('./sketch.jpg', {
-  prompt: 'photorealistic rendering with vibrant colors',
-  creativity: 0.35,  // 0.1 = conservative, 0.5 = very creative
-  style_preset: 'cinematic',
-  seed: 777,
-  output_format: 'png'
-});
-
-// Asynchronous - automatically polls for result
-// The method waits until upscaling completes
-console.log('Creative upscale finished:', result.finish_reason);
-```
-
-**Note:** Input image must be ≤1MP (1,048,576 pixels). For larger images, use Conservative Upscale.
-
-### Control Methods
-
-#### Control: Sketch
-
-```javascript
-const result = await api.controlSketch('./sketch.png', 'castle on a hill', {
-  control_strength: 0.7,
-  negative_prompt: 'blurry, low quality',
-  seed: 42,
-  output_format: 'png'
-});
-```
-
-#### Control: Structure
-
-```javascript
-const result = await api.controlStructure('./statue.jpg', 'garden shrub sculpture', {
-  control_strength: 0.8,
-  style_preset: 'photographic',
-  output_format: 'png'
-});
-```
-
-#### Control: Style
-
-```javascript
-const result = await api.controlStyle('./art-reference.png', 'portrait of a chicken', {
-  fidelity: 0.5,
-  aspect_ratio: '1:1',
-  output_format: 'png'
-});
-```
-
-#### Control: Style Transfer
-
-```javascript
-const result = await api.controlStyleTransfer('./photo.png', './artwork.jpg', {
-  prompt: 'enhance the artistic style',
-  style_strength: 0.7,
-  composition_fidelity: 0.5,
-  change_strength: 0.3,
-  output_format: 'png'
-});
-```
+Every method, with its signature, is in the [Endpoint Summary](#endpoint-summary); its
+parameters are in that operation's section above ([Models](#models),
+[Edit Operations](#edit-operations), [Control Operations](#control-operations),
+[3D Models](#3d-models)). Parameters use the API's `snake_case` names. Synchronous image
+methods return `ImageResult` (`result.image` is a Buffer), the 3D methods `ModelResult`
+(`result.model`), and the two async methods poll to an `ImageResult` unless called with
+`wait: false`.
 
 ### Utility Methods
 
@@ -917,90 +748,6 @@ for (const prompt of prompts) {
   console.log(`✓ Saved: ${filename}`);
   console.log(`  Seed: ${result.seed}`);
 }
-```
-
-### Complete Example: Image Processing Pipeline
-
-```javascript
-import { StabilityAPI } from 'stability-ai-api';
-import { writeToFile } from 'stability-ai-api/utils';
-
-const api = new StabilityAPI();
-
-// Step 1: Generate base image
-console.log('Generating base image...');
-const generated = await api.generateUltra({
-  prompt: 'a beautiful landscape painting',
-  aspect_ratio: '16:9'
-});
-
-await writeToFile(generated.image, './step1_generated.png');
-
-// Step 2: Transform with image-to-image
-console.log('Transforming style...');
-const transformed = await api.generateUltra({
-  prompt: 'same scene but in watercolor style',
-  image: './step1_generated.png',
-  strength: 0.7
-});
-
-await writeToFile(transformed.image, './step2_transformed.png');
-
-// Step 3: Upscale to high resolution
-console.log('Upscaling to high resolution...');
-const upscaled = await api.upscaleCreative('./step2_transformed.png', {
-  prompt: 'enhance details, vibrant colors, high quality',
-  creativity: 0.3
-});
-
-await writeToFile(upscaled.image, './step3_final_4k.png');
-console.log('✓ Pipeline complete!');
-```
-
-### Complete Example: Edit Operations
-
-```javascript
-import { StabilityAPI } from 'stability-ai-api';
-import { writeToFile } from 'stability-ai-api/utils';
-
-const api = new StabilityAPI();
-
-// Erase an object using a mask
-const erased = await api.erase('./photo.jpg', {
-  mask: './mask.png',      // White = areas to erase
-  grow_mask: 5,            // Expand mask by 5 pixels
-  output_format: 'png'
-});
-await writeToFile(erased.image, './erased.png');
-
-// Inpaint: fill masked area with new content
-const inpainted = await api.inpaint('./scene.jpg', 'a golden retriever', {
-  mask: './dog_mask.png',  // White = area to fill
-  negative_prompt: 'blurry, distorted',
-  output_format: 'png'
-});
-await writeToFile(inpainted.image, './inpainted.png');
-
-// Outpaint: extend image boundaries
-const outpainted = await api.outpaint('./landscape.jpg', {
-  left: 200,               // Extend 200px left
-  right: 200,              // Extend 200px right
-  creativity: 0.5,         // Balance between original and generated
-  prompt: 'continue the mountain scenery'
-});
-await writeToFile(outpainted.image, './outpainted.png');
-
-// Search and Replace: swap objects by description
-const replaced = await api.searchAndReplace('./pet.jpg', 'a tabby cat', 'dog', {
-  output_format: 'png'
-});
-await writeToFile(replaced.image, './cat_instead.png');
-
-// Remove Background: extract subject
-const noBg = await api.removeBackground('./portrait.jpg', {
-  output_format: 'png'     // PNG preserves transparency
-});
-await writeToFile(noBg.image, './subject_only.png');
 ```
 
 ### Error Handling
@@ -1081,65 +828,21 @@ sai --help
 sai --examples
 ```
 
-### Generation Commands
+### Commands
 
-**Stable Image Ultra:**
 ```bash
-sai generate ultra \
-  --prompt "a serene mountain landscape at sunset" \
-  --aspect-ratio "16:9" \
-  --output-format png
+sai generate ultra|core|sd3   --prompt "…" [options]
+sai upscale  fast|conservative|creative --image <path> [options]
+sai edit     erase|inpaint|outpaint|search-replace|search-recolor|remove-bg|replace-bg --image <path> [options]
+sai control  sketch|structure|style|style-transfer --image <path> [options]
+sai 3d       fast|point-aware --image <path> [options]
+sai result   <taskId>
+sai credits
 ```
 
-**Stable Image Core with Style:**
-```bash
-sai generate core \
-  --prompt "cyberpunk city at night" \
-  --aspect-ratio "21:9" \
-  --style-preset cinematic
-```
-
-**Stable Diffusion 3.5:**
-```bash
-sai generate sd3 \
-  --prompt "fantasy castle on floating island" \
-  --model sd3.5-large-turbo \
-  --aspect-ratio "16:9"
-
-# Flash: cheapest and fastest
-sai generate sd3 --prompt "watercolor fox in the snow" --model sd3.5-flash
-
-# Image-to-image (no --aspect-ratio)
-sai generate sd3 \
-  --prompt "the same castle at golden hour" \
-  --image ./castle.png \
-  --strength 0.7 \
-  --cfg-scale 5
-```
-
-### Upscale Commands
-
-**Fast Upscale:**
-```bash
-sai upscale fast \
-  --image ./photo.jpg \
-  --output-format png
-```
-
-**Conservative Upscale:**
-```bash
-sai upscale conservative \
-  --image ./photo.jpg \
-  --prompt "enhance details and sharpness"
-```
-
-**Creative Upscale:**
-```bash
-sai upscale creative \
-  --image ./sketch.jpg \
-  --prompt "photorealistic rendering" \
-  --creativity 0.35
-```
+Each subcommand's `--help` lists its options, which mirror the API parameters in the
+sections above (`--aspect-ratio` for `aspect_ratio`, and so on). `sai --examples`,
+`sai edit examples` and `sai control examples` print worked examples.
 
 ### Resume an Async Task
 
@@ -1193,179 +896,6 @@ sai generate core \
   --aspect-ratio "16:9"
 ```
 
-### Edit Commands
-
-**Erase Objects:**
-```bash
-sai edit erase \
-  --image ./photo.jpg \
-  --mask ./mask.png \
-  --grow-mask 5
-```
-
-**Inpaint:**
-```bash
-sai edit inpaint \
-  --image ./photo.jpg \
-  --mask ./mask.png \
-  --prompt "blue sky with clouds" \
-  --style-preset photographic
-```
-
-**Outpaint:**
-```bash
-sai edit outpaint \
-  --image ./landscape.jpg \
-  --left 200 --right 200 \
-  --prompt "continuation of landscape" \
-  --creativity 0.5
-```
-
-**Search and Replace:**
-```bash
-sai edit search-replace \
-  --image ./pet.jpg \
-  --search "cat" \
-  --prompt "golden retriever"
-```
-
-**Search and Recolor:**
-```bash
-sai edit search-recolor \
-  --image ./car.jpg \
-  --select "car" \
-  --prompt "bright red metallic paint"
-```
-
-**Remove Background:**
-```bash
-sai edit remove-bg \
-  --image ./portrait.jpg \
-  --output-format png
-```
-
-**Replace Background and Relight:**
-```bash
-sai edit replace-bg \
-  --image ./portrait.jpg \
-  --background-prompt "sunset beach with palm trees" \
-  --light-direction right
-```
-
-**Show Edit Examples:**
-```bash
-sai edit examples
-```
-
-### Control Commands
-
-**Sketch to Image:**
-```bash
-sai control sketch \
-  --image ./sketch.png \
-  --prompt "castle on a hill, fantasy style" \
-  --control-strength 0.7
-```
-
-**Structure Preservation:**
-```bash
-sai control structure \
-  --image ./statue.jpg \
-  --prompt "garden shrub sculpture" \
-  --control-strength 0.8
-```
-
-**Style Reference:**
-```bash
-sai control style \
-  --image ./art-reference.png \
-  --prompt "portrait of a chicken" \
-  --fidelity 0.5
-```
-
-**Style Transfer:**
-```bash
-sai control style-transfer \
-  --init-image ./photo.png \
-  --style-image ./artwork.jpg \
-  --style-strength 0.7
-```
-
-**Show Control Examples:**
-```bash
-sai control examples
-```
-
-## Examples
-
-### Basic Image Generation
-```bash
-# Simple generation with Ultra model
-sai generate ultra --prompt "a cat wearing a wizard hat"
-
-# With custom aspect ratio
-sai generate ultra \
-  --prompt "mountain landscape" \
-  --aspect-ratio "21:9"
-
-# With seed for reproducibility
-sai generate core \
-  --prompt "abstract art" \
-  --seed 42
-```
-
-### Image-to-Image with Ultra
-```bash
-sai generate ultra \
-  --prompt "transform into oil painting style" \
-  --image ./photo.jpg \
-  --strength 0.6
-```
-
-### Style Presets with Core
-```bash
-sai generate core \
-  --prompt "portrait of a person" \
-  --style-preset photographic
-```
-
-### Upscaling Workflow
-```bash
-# Fast 4x upscale (input must be ≤1MP)
-sai upscale fast --image ./low_res.jpg
-
-# Conservative 40x upscale with prompt (accepts larger images)
-sai upscale conservative \
-  --image ./photo.jpg \
-  --prompt "enhance facial details"
-
-# Creative upscale with high creativity (input must be ≤1MP)
-sai upscale creative \
-  --image ./sketch.jpg \
-  --prompt "vibrant colors, enhanced details" \
-  --creativity 0.5
-```
-
-**Note:** Fast and Creative upscalers require input ≤1MP (1,048,576 pixels). Conservative accepts larger images.
-
-### Advanced Options
-```bash
-# Custom output directory
-sai generate ultra \
-  --prompt "logo design" \
-  --output-dir ./my-generations
-
-# Debug logging
-sai generate core \
-  --prompt "test image" \
-  --log-level debug
-
-# Negative prompts
-sai generate sd3 \
-  --prompt "beautiful landscape" \
-  --negative-prompt "people, cars, buildings"
-```
-
 ## Data Organization
 
 Generated images and metadata are saved in organized directories:
@@ -1383,6 +913,7 @@ datasets/
     ├── upscale-creative/
     ├── edit-erase/, edit-inpaint/, …    # one folder per edit operation
     ├── control-sketch/, control-style/, …  # one folder per control operation
+    ├── stable-fast-3d/, stable-point-aware-3d/  # <timestamp>_<input-name>.glb + metadata
     └── results/                          # tasks resumed with `sai result <taskId>`
 ```
 
@@ -1464,16 +995,6 @@ npm run test:ui
 npm run test:coverage
 ```
 
-**Test Coverage:**
-- API authentication and key validation
-- All generation methods (ultra, core, sd3)
-- All upscale methods (fast, conservative, creative)
-- Synchronous and asynchronous response handling
-- Parameter validation with model-specific constraints
-- Security features (HTTPS enforcement, API key redaction, error sanitization, SSRF protection)
-- Utility functions (Buffer handling, form data building, image validation)
-- Error handling and production mode sanitization
-
 ## Troubleshooting
 
 ### Common Issues
@@ -1527,6 +1048,10 @@ sai generate ultra --prompt "test" --log-level debug
 - No polling required
 - CLI spinner shows during request
 
+**3D (Stable Fast 3D, SPAR3D):** synchronous; HTTP 200 with a binary glTF (`model/gltf-binary`)
+in `result.model`. Comfy sends no `seed` or `finish-reason` header with it (observed
+2026-12-13), so those fields are absent.
+
 **Asynchronous (Creative Upscale, Replace Background and Relight):**
 - Returns a task ID (202 from creative upscale, 200 JSON from replace-background)
 - Automatically polls for result
@@ -1539,15 +1064,6 @@ sai generate ultra --prompt "test" --log-level debug
 succeeds (and is billed) with `finish_reason: 'CONTENT_FILTERED'` on the result. The
 library returns it like any image — check `result.finish_reason`. The CLI saves it,
 prints a ⚠ warning, and exits with code **3** so scripts can tell.
-
-## API Response Patterns
-
-The Stability AI API has unique response characteristics:
-
-- **Synchronous responses**: Return HTTP 200 with raw image Buffer immediately
-- **Asynchronous responses**: Return HTTP 202 with task ID, requires polling
-- **Multipart/form-data**: All generation requests are multipart (native `FormData`, not JSON)
-- **Buffer handling**: Images returned as binary Buffers, not base64
 
 ## Related Packages
 

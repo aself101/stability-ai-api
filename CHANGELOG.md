@@ -78,15 +78,25 @@ docs/DECISIONS.md #24.
 - The spec-drift check covers the two 3D endpoints (19 endpoints), and its control seeds
   two more drifts (a SPAR3D range, a Stable Fast 3D enum).
 
-### Known gaps
+### Documentation
 
-- **Nothing in 2.0 has been run against the live Comfy API.** No Comfy key was
-  available while it was built. Everything above is checked against the docs, Stability's
-  spec and route probes only. Before release, run the live battery in DECISIONS #24
-  (one call per endpoint family, both 3D models included).
-- Comfy's two migration pages disagree on whether creative upscale, replace-background
-  (async) and `/v2beta/results/{id}` polling are supported. All three routes answer 401,
-  not 404 (route check), and the wrapper keeps them. The live battery decides.
+- README restructured: each operation is documented once, in its own section, with the
+  endpoint table naming every method and CLI command. The per-method code examples, the
+  per-command CLI examples and the separate "Examples" section repeated it three more
+  times and were cut (`sai --examples` / `sai edit examples` / `sai control examples`
+  print worked examples). So were Stability's per-call price lists, in the README and in
+  CLI help, replaced by a link to Comfy's pricing. About 480 lines shorter.
+
+### Verified live
+
+- `docs/LIVE-BATTERY-2026-12-13.md`: Core, SD 3.5 Flash, remove-background, creative
+  upscale (async + results polling), Stable Fast 3D, SPAR3D and balance, against Comfy
+  with a real key. All pass. Comfy's two migration pages disagreed on async support, and
+  it works.
+- **New behaviour on Comfy:** an oversized input to an async endpoint is accepted at
+  submit and fails at the first poll (`400 "The request was rejected as invalid for this
+  model."`). Stability rejected it at submit. Creative upscale takes at most 1,048,576
+  pixels; check before submitting.
 
 ## [1.0.1] - 2026-09-22
 

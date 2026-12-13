@@ -500,7 +500,8 @@ exists to show a balance, and 0 would be a wrong one, so it prints where to look
 *Rejected:* removing the method. That breaks callers for no gain, since the route still
 answers.
 
-**Where the two Comfy pages disagree.** The transition page lists creative upscale,
+**Where the two Comfy pages disagree** (settled by the live battery: the migration guide
+is right, and async works). The transition page lists creative upscale,
 results polling and `/v1/user/*` as not supported. The migration guide lists creative
 upscale and replace-background-and-relight as async routes, documents
 `GET /v2beta/results/{id}` polling, and says the balance routes answer for SDK
@@ -508,8 +509,12 @@ compatibility. A request with no key answers 401 on all of them and 404 on an in
 path, so Comfy at least routes them. The wrapper keeps them, and the live battery below
 decides.
 
-**Live battery before release [VERIFY], not run: no Comfy key was available.** One call
-each to: core (sync image), SD 3.5 Flash (the `KNOWN_DIVERGENCES` model), creative
+**Live battery: run 2026-12-13, passed** (`docs/LIVE-BATTERY-2026-12-13.md`). Core,
+Flash, remove-background, creative upscale with results polling, both 3D models, and
+balance (the fixed 0) all work on Comfy. The 3D endpoints answer `model/gltf-binary`
+with no `seed` / `finish-reason` headers. New behaviour: an oversized async input is
+accepted at submit and fails at the first poll (finding 1 there). The plan as written
+before the run follows. One call each to: core (sync image), SD 3.5 Flash (the `KNOWN_DIVERGENCES` model), creative
 upscale (async submit + results polling), remove-background, Stable Fast 3D and SPAR3D.
 For the 3D calls, record: whether `accept: model/gltf-binary` is accepted (the 1.x default
 `image/*` was not used, because the spec declares only `model/gltf-binary` for the 200);
